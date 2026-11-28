@@ -486,6 +486,7 @@ class StreamSession:
         self._vad_state = np.zeros((2, 1, 128), np.float32)
         self._vad_context = np.zeros(_VAD_CONTEXT, np.float32)
         self._silent_hops, self._spoke, self._last_speech = 0, False, 0
+        self._vad_peak = 0.0  # highest speech probability of any hop
 
         self._parts = []  # text of the audio before _cut
         self._cut = 0  # sample where the uncut audio starts
@@ -612,6 +613,7 @@ class StreamSession:
             self._vad_context = hop[-_VAD_CONTEXT:]
             self._vad_pos += _VAD_HOP
             p = float(out[0, 0])
+            self._vad_peak = max(self._vad_peak, p)
             if p >= _VAD_SPEECH:
                 self._spoke, self._silent_hops = True, 0
                 self._last_speech = self._vad_pos
@@ -673,6 +675,15 @@ class StreamSession:
         self._feed(transcribe=False)  # VAD only, for the checks below
 
         end = len(self._raw) // 2
+        if self._vad_peak < _VAD_SPEECH:
+            # No hop sounded like speech: a key click, a cough, room noise.
+            # Parakeet makes words up from such audio ("Uh", "Okay.", "Mm."
+            # from a click and room tone), so it isn't run. Speech scores far
+            # higher: 0.996+ for 0.3s of one word, 0.84+ even at -50dB, which
+            # the -50dBFS silence check rejects first; noise and clicks
+            # scored 0.33 at most.
+            self.note = f"no speech: VAD peak {self._vad_peak:.2f} over {end / _STREAM_RATE:.1f}s, not transcribed"
+            return ""
         # How long the user paused before stopping: a pass covers the whole
         # tail only if a pause of _STREAM_PAUSE_S came after the last speech
         pause = f"{(end - self._last_speech) / _STREAM_RATE:.1f}s pause before stop"

@@ -10,7 +10,7 @@ benchmark decides a default.
 | 1 | [Parakeet at int8](#1-parakeet-at-int8) | Small | Done |
 | 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Done |
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Done |
-| 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Not started |
+| 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Not started |
 
 ## 1. Parakeet at int8
@@ -128,6 +128,15 @@ Skip the model and the LLM when the recording holds no speech.
   If no frame reached the speech threshold, report "(no speech detected)"
   right away. With streaming off, keep the loudness check.
 - **Why:** Vocalinux drops segments in which its VAD saw no speech.
+- **Shipped:** `StreamSession` keeps the highest Silero speech probability
+  of any hop; at stop, below 0.5, it returns empty text without running
+  Parakeet. Measured first: speech scored 0.996+ for 0.3s of a single word
+  and 0.84+ even at -50 dB (which the -50 dBFS loudness check already
+  rejects); all 73 LibriSpeech clips 1.000; white noise, hum, keyboard and
+  mouse clicks 0.33 at most. Through a real server, main typed "Uh" or
+  "Okay." for 0.6s of a key click and room tone, in five of five; now
+  "(no speech detected)", 0.08s after the stop. Speech, speech 40 dB
+  quieter and a lone "Yes." came out the same.
 
 ## 5. `xhisper --last`
 
