@@ -74,7 +74,7 @@ User presses hotkey → xhisper.sh toggles recording state (a held shortcut
 
 - **ASCII (32-126)**: Typed directly via uinput keycodes (US QWERTY layout)
 - **Anything else** (non-ASCII, newlines, tabs): pasted through the clipboard (wl-clipboard or xclip, behind the `clip_*` functions in xhisper.sh), one run of such characters per paste. `type_text` saves the clipboard before the first paste (text, else PNG) into `$XDG_RUNTIME_DIR/xhisper-clipboard/` (data, type, owner) and a background subshell restores it 1s after the last, unless the clipboard no longer holds the pasted text (the user copied something). A paste while another restore is pending (owner under 5s old) takes over that restore (rewrites owner) instead of saving the previous dictation as the clipboard; the older restore then exits. On X11, `focused_terminal` (xprop, the active window's WM_CLASS) picks `xhispertool paste-terminal` (Ctrl+Shift+V), and newlines become spaces there, as with ibus; `paste-shortcut` (auto, ctrl+v, ctrl+shift+v) can force either. `type-ascii-punctuation` (default on) first maps curly quotes, dashes (em dash → `--`), ellipses and special spaces to ASCII so they are typed
-- The daemon is restarted when `/proc/PID/exe` is no longer the installed `xhispertoold` (`make install` replaced it): an old daemon ignores commands it doesn't know
+- The daemon is restarted when `/proc/PID/exe` is no longer the installed `xhispertoold` and its content differs (`make install` writes a new copy even of an unchanged binary, so the inode alone would restart it after every install): an old daemon ignores commands it doesn't know
 
 The `ascii2keycode_map` in xhispertool.c maps ASCII to Linux keycodes.
 

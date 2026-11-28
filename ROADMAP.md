@@ -84,7 +84,8 @@ Typing non-ASCII text should not clobber the clipboard or fail in terminals.
   second takes over the pending restore (from Vocalinux), so the original
   comes back. `paste-shortcut` (auto, ctrl+v, ctrl+shift+v) overrides the
   terminal detection, also from Vocalinux. The daemon restarts when
-  its binary was replaced, so the new `paste-terminal` command reaches it.
+  its binary's content changed, so the new `paste-terminal` command
+  reaches it.
   Found on the way: on X11 the copy never ran (`$CLIP_COPY` named a
   function, not a variable), so every non-ASCII paste since the first
   upstream version pasted whatever the clipboard already held.

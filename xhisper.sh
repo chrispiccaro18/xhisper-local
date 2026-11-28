@@ -281,14 +281,16 @@ if [ "$model_device" = "cuda" ] || { [ "$transcription_engine" = "whisper" ] && 
   export LD_LIBRARY_PATH="$NV_LIBS:$LD_LIBRARY_PATH"
 fi
 
-# Restart the daemon if its binary was replaced since it started (make
-# install): an old daemon silently ignores commands it doesn't know, such as
-# paste-terminal. A builtin test, no process: /proc/PID/exe is the file it
-# runs, even deleted.
+# Restart the daemon if its binary changed since it started (make install):
+# an old daemon silently ignores commands it doesn't know, such as
+# paste-terminal. /proc/PID/exe is the file it runs, even deleted. The same
+# file (a builtin test) is the usual case; a different one is compared by
+# content, since make install writes a new copy of an unchanged binary too.
 daemon_pid=$(pgrep -x xhispertoold | head -1)
 daemon_bin=$(command -v "$XHISPERTOOLD")
 if [ -n "$daemon_pid" ] && [ -n "$daemon_bin" ] && [ -e "/proc/$daemon_pid/exe" ] \
-    && ! [ "/proc/$daemon_pid/exe" -ef "$daemon_bin" ]; then
+    && ! [ "/proc/$daemon_pid/exe" -ef "$daemon_bin" ] \
+    && ! cmp -s "/proc/$daemon_pid/exe" "$daemon_bin"; then
   echo "[$(date +%H:%M:%S.%3N)] restarting xhispertoold: its binary changed" >> "$LOGFILE"
   kill "$daemon_pid" 2>/dev/null
   for _ in {1..20}; do  # its socket name is free once it has exited
