@@ -49,7 +49,8 @@ SCRIPT_START_US=$(date +%s%6N)
 #   When set it replaces the LLM for standard text (see post-process-standard);
 #   post-process-model then only serves command/email modes.
 # - insert-method : type (default) or ibus. type: key by key through the
-#   uinput daemon (~10ms per character, non-ASCII via the clipboard). ibus:
+#   uinput daemon (~10ms per character; non-ASCII pasted through the
+#   clipboard, which is restored after, with Ctrl+Shift+V in terminals). ibus:
 #   the whole text as one commit through xhisper's IBus input method, with
 #   status messages shown as preedit text that never enters the document;
 #   falls back to typing where no IBus text field has focus. See
@@ -58,12 +59,20 @@ SCRIPT_START_US=$(date +%s%6N)
 #   dictation to the text around the cursor: a leading space after a word,
 #   a lowercase first word mid-sentence (common words only, never names),
 #   no period before the words that follow.
+# - type-ascii-punctuation : on (default) or off. When typing, write curly
+#   quotes, dashes, ellipses and special spaces as ASCII ("--" for an em
+#   dash), so they are typed instead of pasted through the clipboard.
+# - paste-shortcut : auto (default), ctrl+v or ctrl+shift+v. How typing
+#   pastes what it can't type. auto: Ctrl+Shift+V with newlines as spaces in
+#   a terminal (X11, detected with xprop), else Ctrl+V. The other two force
+#   one, for a terminal auto misses or a terminal panel in an IDE.
 # Note: model-language, transcription-prompt, and vad-min-silence-ms apply to
 # the whisper engine only; parakeet v2 is English-only, v3 auto-detects.
 
 # Requirements:
 # - pipewire with pw-record (pipewire-bin on Debian/Ubuntu, pipewire-utils on Fedora)
 # - wl-clipboard (Wayland) or xclip (X11) — required, non-ASCII is pasted via clipboard
+# - xprop (x11-utils), optional: detects terminals on X11 to paste with Ctrl+Shift+V
 # - bc (timing in the log)
 # - Python 3 with onnx-asr (parakeet engine) and/or faster-whisper (whisper engine)
 # - make to build, sudo make install to install
@@ -147,6 +156,8 @@ post_process_mode="auto"
 post_process_standard="auto"
 insert_method="type"
 smart_insert="on"
+type_ascii_punctuation="on"
+paste_shortcut="auto"
 
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/xhisper/xhisperrc"
 
@@ -198,6 +209,8 @@ if [ -f "$CONFIG_FILE" ]; then
       post-process-standard) post_process_standard="$value" ;;
       insert-method) insert_method="$value" ;;
       smart-insert) smart_insert="$value" ;;
+      type-ascii-punctuation) type_ascii_punctuation="$value" ;;
+      paste-shortcut) paste_shortcut="$value" ;;
     esac
   done < "$CONFIG_FILE"
 fi
@@ -268,6 +281,22 @@ if [ "$model_device" = "cuda" ] || { [ "$transcription_engine" = "whisper" ] && 
   export LD_LIBRARY_PATH="$NV_LIBS:$LD_LIBRARY_PATH"
 fi
 
+# Restart the daemon if its binary was replaced since it started (make
+# install): an old daemon silently ignores commands it doesn't know, such as
+# paste-terminal. A builtin test, no process: /proc/PID/exe is the file it
+# runs, even deleted.
+daemon_pid=$(pgrep -x xhispertoold | head -1)
+daemon_bin=$(command -v "$XHISPERTOOLD")
+if [ -n "$daemon_pid" ] && [ -n "$daemon_bin" ] && [ -e "/proc/$daemon_pid/exe" ] \
+    && ! [ "/proc/$daemon_pid/exe" -ef "$daemon_bin" ]; then
+  echo "[$(date +%H:%M:%S.%3N)] restarting xhispertoold: its binary changed" >> "$LOGFILE"
+  kill "$daemon_pid" 2>/dev/null
+  for _ in {1..20}; do  # its socket name is free once it has exited
+    kill -0 "$daemon_pid" 2>/dev/null || break
+    sleep 0.05
+  done
+fi
+
 # Auto-start daemon if not running
 if ! pgrep -x xhispertoold > /dev/null; then
     "$XHISPERTOOLD" 2>> /tmp/xhispertoold.log &
@@ -321,13 +350,25 @@ if [ "$insert_method" = "ibus" ]; then
   fi
 fi
 
-# Detect clipboard tool
+# Detect clipboard tool. clip_copy sets the clipboard to its input,
+# clip_types lists what it holds (empty if nothing), clip_read prints it as
+# one type, clip_write sets it from a file. Functions for both tools: X11's
+# copy was once a function called as "$CLIP_COPY", an unset variable, so on
+# X11 every paste pasted whatever the clipboard already held. The setters
+# leave a process behind that serves the clipboard; it gets no stdout or
+# stderr, which a caller may read to EOF.
 if command -v wl-copy &> /dev/null; then
-    CLIP_COPY="wl-copy"
-    CLIP_PASTE="wl-paste"
+    clip_copy() { wl-copy > /dev/null 2>&1; }
+    clip_types() { timeout 1 wl-paste --list-types 2>/dev/null; }
+    clip_read() { timeout 1 wl-paste --no-newline --type "$1" 2>/dev/null; }
+    clip_write() { wl-copy --type "$1" < "$2" > /dev/null 2>&1; }
+    clip_clear() { wl-copy --clear > /dev/null 2>&1; }
 elif command -v xclip &> /dev/null; then
-    CLIP_COPY() { xclip -selection clipboard; }
-    CLIP_PASTE() { xclip -o -selection clipboard; }
+    clip_copy() { xclip -selection clipboard > /dev/null 2>&1; }
+    clip_types() { timeout 1 xclip -selection clipboard -o -t TARGETS 2>/dev/null; }
+    clip_read() { timeout 1 xclip -selection clipboard -o -t "$1" 2>/dev/null; }
+    clip_write() { xclip -selection clipboard -t "$1" -i "$2" > /dev/null 2>&1; }
+    clip_clear() { xclip -selection clipboard -i /dev/null > /dev/null 2>&1; }
 else
     echo "Error: No clipboard tool found. Install wl-clipboard or xclip." >&2
     exit 1
@@ -343,28 +384,170 @@ press_wrap_key() {
 # paste silently shadows the paste(1) binary, which bit this script once —
 # apply_corrections' "paste -sd';' -" rule-join typed "-sd;" at the cursor
 # on every corrected dictation.
+#
+# Printable ASCII (32-126) is typed key by key. Anything else (non-ASCII,
+# newlines, tabs) is pasted through the clipboard, a run of such characters
+# at a time. The clipboard is saved before the first paste and restored
+# after the last (restore_clipboard). In a terminal the paste is
+# Ctrl+Shift+V, and newlines become spaces, as with insert-method ibus: a
+# pasted newline would run the command.
 type_text() {
   local text="$1"
   audit "TYPE [${text:0:70}]"
+  [ "$type_ascii_punctuation" = "on" ] && ascii_punctuation text
+  local i char code run="" pasted="" paste_cmd=""
   press_wrap_key
-  # Type character by character
-  # Use xhispertool type for ASCII (32-126), clipboard+paste for Unicode
-  for ((i=0; i<${#text}; i++)); do
-    local char="${text:$i:1}"
-    local ascii=$(printf '%d' "'$char")
-
-    if [[ $ascii -ge 32 && $ascii -le 126 ]]; then
-      # ASCII printable character - use direct key typing (faster)
-      "$XHISPERTOOL" type "$char"
-    else
-      # Unicode or special character - use clipboard
-      echo -n "$char" | $CLIP_COPY
-      "$XHISPERTOOL" paste
-      # On first character (more error-prone), sleep longer
-      [ "$i" -eq 0 ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+  # One past the end, so a trailing run is pasted too
+  for ((i = 0; i <= ${#text}; i++)); do
+    char="${text:$i:1}"
+    code=32
+    [ -n "$char" ] && printf -v code '%d' "'$char"
+    if (( code < 32 || code > 126 )); then
+      run+="$char"
+      continue
     fi
+    if [ -n "$run" ]; then
+      if [ -z "$paste_cmd" ]; then  # the first paste
+        case "$paste_shortcut" in
+          ctrl+v) paste_cmd=paste ;;
+          ctrl+shift+v) paste_cmd=paste-terminal ;;
+          *) paste_cmd=paste; focused_terminal && paste_cmd=paste-terminal ;;
+        esac
+        save_clipboard
+      fi
+      [ "$paste_cmd" = paste-terminal ] && run="${run//[$'\n\r']/ }"
+      audit "PASTE [$(printf '%q' "${run:0:70}")] ($paste_cmd)"
+      printf '%s' "$run" | clip_copy
+      "$XHISPERTOOL" "$paste_cmd"
+      # The first paste is the most error-prone: give it longer
+      [ -z "$pasted" ] && sleep "$non_ascii_initial_delay" || sleep "$non_ascii_default_delay"
+      pasted="$run"
+      run=""
+    fi
+    [ -n "$char" ] && "$XHISPERTOOL" type "$char"
   done
   press_wrap_key
+  [ -n "$pasted" ] && restore_clipboard "$pasted"
+  return 0
+}
+
+# Replace typographic punctuation (as an LLM may write it) in the variable
+# named $1 with ASCII, so it is typed instead of pasted. An em dash becomes
+# "--", which also undoes a command's "--help" turned into "—help". Each
+# character is a whole UTF-8 byte string, not a bracket set: in a non-UTF-8
+# locale a set would match single bytes of other characters.
+ascii_punctuation() {
+  local -n _text="$1"
+  [[ $_text == *[![:ascii:]]* ]] || return 0
+  local from to
+  while read -r from to; do
+    printf -v from "$from"
+    _text="${_text//$from/$to}"
+  done <<'EOF'
+\xe2\x80\x98 '
+\xe2\x80\x99 '
+\xe2\x80\x9a '
+\xe2\x80\xb2 '
+\xe2\x80\x9c "
+\xe2\x80\x9d "
+\xe2\x80\x9e "
+\xe2\x80\xb3 "
+\xe2\x80\x92 -
+\xe2\x80\x93 -
+\xe2\x88\x92 -
+\xe2\x80\x94 --
+\xe2\x80\x95 --
+\xe2\x80\xa6 ...
+EOF
+  # no-break, narrow no-break and thin spaces
+  _text="${_text//$'\xc2\xa0'/ }"
+  _text="${_text//$'\xe2\x80\xaf'/ }"
+  _text="${_text//$'\xe2\x80\x89'/ }"
+}
+
+# Whether the focused window is a terminal emulator, where Ctrl+V is a
+# control key and Ctrl+Shift+V pastes. X11 only (the active window's
+# WM_CLASS, through xprop); elsewhere it reports no terminal.
+focused_terminal() {
+  [ -n "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xprop > /dev/null || return 1
+  local window class
+  window=$(xprop -root -notype _NET_ACTIVE_WINDOW 2>/dev/null) || return 1
+  window="${window##* }"
+  class=$(xprop -id "$window" -notype WM_CLASS 2>/dev/null) || return 1
+  class="${class#*=}"
+  case "${class,,}" in
+    *terminal*|*xterm*|*rxvt*|*kitty*|*alacritty*|*konsole*|*tilix*|*wezterm*|*ghostty*|\
+    *st-256color*|*kgx*|*ptyxis*|*guake*|*yakuake*|*sakura*|*terminology*|*foot*)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# The saved clipboard waiting to be restored, in a private directory: data
+# (the content), type (the type to restore it as: "-" for an empty
+# clipboard, empty if it can't be restored) and owner (the restore that will
+# put it back, and when it was taken). A paste during another dictation's
+# restore delay takes over that restore instead of saving the clipboard
+# again, which by then holds the previous dictation.
+CLIP_DIR="${XDG_RUNTIME_DIR:-/tmp}/xhisper-clipboard"
+CLIP_PENDING_MAX_S=5  # an owner older than this is left over from a crash
+
+clip_dir_ok() {
+  mkdir -p -m 700 "$CLIP_DIR" 2>/dev/null
+  [ -d "$CLIP_DIR" ] && [ ! -L "$CLIP_DIR" ] && [ -O "$CLIP_DIR" ]
+}
+
+# Save the clipboard before a paste overwrites it, as the first type it can
+# be restored as (text, else PNG). One it can't restore (copied files, say)
+# is replaced by the paste for good. Sets CLIP_TOKEN, this restore's owner id.
+save_clipboard() {
+  local types type now owner since
+  printf -v now '%(%s)T' -1
+  CLIP_TOKEN="$$.$RANDOM$RANDOM"
+  clip_dir_ok || { CLIP_TOKEN=""; return; }
+  if read -r owner since 2>/dev/null < "$CLIP_DIR/owner" \
+      && (( now - since <= CLIP_PENDING_MAX_S )) && [ -f "$CLIP_DIR/type" ]; then
+    echo "$CLIP_TOKEN $now" > "$CLIP_DIR/owner"  # take over its restore
+    return
+  fi
+  rm -f "$CLIP_DIR/data" "$CLIP_DIR/type" "$CLIP_DIR/owner"
+  types=$(clip_types)
+  if [ -z "$types" ]; then
+    type="-"
+    : > "$CLIP_DIR/data"
+  else
+    for type in UTF8_STRING "text/plain;charset=utf-8" text/plain STRING image/png ""; do
+      [ -z "$type" ] && break
+      grep -qxF -- "$type" <<< "$types" || continue
+      # The directory is 0700 and usually in the per-user tmpfs: it may be a password
+      clip_read "$type" > "$CLIP_DIR/data" && break
+    done
+    [ -z "$type" ] && audit "CLIPBOARD not restorable (holds ${types//$'\n'/ })"
+  fi
+  printf '%s\n' "$type" > "$CLIP_DIR/type"
+  echo "$CLIP_TOKEN $now" > "$CLIP_DIR/owner"
+}
+
+# Put the saved clipboard back once the app has read the last paste, in the
+# background so typing ends at once. Skipped if a later paste took over the
+# restore, or if something else was copied meanwhile: the clipboard no
+# longer holds what was pasted.
+restore_clipboard() {
+  local pasted="$1" token="$CLIP_TOKEN"
+  [ -n "$token" ] || return 0
+  (
+    sleep 1
+    read -r owner _ 2>/dev/null < "$CLIP_DIR/owner" && [ "$owner" = "$token" ] || exit 0
+    if [ "$(clip_read UTF8_STRING)" = "$(printf '%s' "$pasted")" ]; then
+      read -r type < "$CLIP_DIR/type"
+      case "$type" in
+        "") ;;
+        -) clip_clear ;;
+        *) clip_write "$type" "$CLIP_DIR/data" ;;
+      esac
+    fi
+    rm -f "$CLIP_DIR/data" "$CLIP_DIR/type" "$CLIP_DIR/owner"
+  ) < /dev/null > /dev/null 2>&1 &
 }
 
 # Audit trail for the typing layer: timestamps every keystroke command the

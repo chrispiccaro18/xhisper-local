@@ -44,6 +44,7 @@ Dictation at cursor for Linux. Now with **local transcription** (Parakeet/Whispe
 | Ollama + an instruct model (e.g., `gemma3:4b`) | `command` / `email` formatting modes only |
 | `faster-whisper` (pip) | the `whisper` engine only |
 | NVIDIA CUDA toolkit | GPU acceleration for the whisper engine (and optionally parakeet via `onnxruntime-gpu`) — Parakeet runs fast on CPU |
+| `xprop` (`x11-utils`) | X11, `insert-method: type`: detects terminals, to paste non-ASCII text with Ctrl+Shift+V there |
 
 <details>
 <summary>Arch Linux / Manjaro</summary>
@@ -292,7 +293,10 @@ That's it — from the next dictation on, standard text goes through it (`post-p
 ### Text Insertion
 - `insert-method`: `type` (default) or `ibus`
 
-`type` presses one key per character through the virtual keyboard: about 10ms per character, non-ASCII characters through the clipboard, and status messages like `(recording...)` typed and then deleted.
+`type` presses one key per character through the virtual keyboard: about 10ms per character, and status messages like `(recording...)` typed and then deleted. Characters it can't type (non-ASCII, newlines) are pasted through the clipboard, a run at a time:
+- Your clipboard is saved before the first paste and put back a second after the last, unless you copied something new meanwhile. A dictation that pastes within that second keeps the same saved clipboard, so the original still comes back. It is saved as text, or as a PNG image; anything else (copied files, say) is lost.
+- In terminals (X11, detected with `xprop`) the paste is Ctrl+Shift+V, and newlines become spaces so a dictation can never run a command. `paste-shortcut` (`auto`, the default; `ctrl+v` or `ctrl+shift+v`) forces one for a terminal that isn't detected, or a terminal panel in an IDE. `ctrl+shift+v` also turns newlines into spaces.
+- `type-ascii-punctuation` (default `on`) writes curly quotes, dashes, ellipses and special spaces as ASCII, so they are typed instead of pasted: `“it’s…”` becomes `"it's..."` and an em dash `--`. Set it to `off` to paste them as they are.
 
 `ibus` inserts the whole dictation as one commit through an IBus input method, the way Chinese and Japanese typists enter text:
 - Near-instant at any length, any Unicode, the clipboard is never touched, and terminals need no Ctrl+Shift+V. In terminals, newlines become spaces so a dictation can never run a command.
@@ -336,7 +340,7 @@ This achieves ~1.5s end-to-end for standard dictation (transcription + the 0.6B 
 
 ## Troubleshooting
 
-**Terminal Applications**: Clipboard paste uses Ctrl+V, which doesn't work in terminal emulators (they require Ctrl+Shift+V). Remap Ctrl+V to paste in your terminal's settings, or use `--mode=command` for pure command transcription. With `insert-method: ibus` there is no paste: the text arrives as one IBus commit.
+**Terminal Applications**: on X11, xhisper pastes with Ctrl+Shift+V when the focused window is a terminal emulator (its window class names one: GNOME Terminal, Konsole, kitty, Alacritty, xterm…). That needs `xprop`; without it, on Wayland, or in a terminal it doesn't recognize, the paste is Ctrl+V, which terminals don't take: set `paste-shortcut : ctrl+shift+v`, or remap Ctrl+V to paste in your terminal's settings. Only text that can't be typed is pasted, so with `type-ascii-punctuation : on` most dictations need no paste at all. With `insert-method: ibus` there is no paste: the text arrives as one IBus commit.
 
 **`insert-method: ibus` types instead**: `xhisper --log` says why (`no IBus text field has focus` or `input method unavailable`, with the service's own `ime:` lines). Check that IBus is running (`ibus engine` prints your input method) and that `/usr/bin/python3 -c "import gi; gi.require_version('IBus', '1.0')"` succeeds.
 

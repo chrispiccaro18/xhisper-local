@@ -96,8 +96,10 @@ silence-percentage : 95
 
 # Text insertion:
 # - type : key by key through the virtual keyboard (default). ~10ms per
-#   character; non-ASCII characters go through the clipboard; status
-#   messages like "(recording...)" are typed and then deleted.
+#   character; status messages like "(recording...)" are typed and then
+#   deleted. Non-ASCII characters and newlines go through the clipboard,
+#   which is restored a second later; terminals get Ctrl+Shift+V (X11, needs
+#   xprop) and newlines as spaces.
 # - ibus : the whole dictation as one IBus input-method commit, near-instant
 #   at any length, any Unicode, no clipboard, no Ctrl+Shift+V in terminals
 #   (newlines become spaces there, so a dictation can't run a command).
@@ -121,6 +123,20 @@ insert-method : type
 # With IBus < 1.5.28 the fix can come a few ms after inserting (undo then
 # takes two steps).
 smart-insert : on
+
+# ASCII punctuation (when typing: insert-method type, or ibus's typing
+# fallback): write curly quotes, dashes, ellipses and special spaces as
+# ASCII ("--" for an em dash), so they are typed instead of pasted through
+# the clipboard. off = paste them as they are.
+type-ascii-punctuation : on
+
+# Paste shortcut (when typing) for what can't be typed:
+# - auto : Ctrl+Shift+V with newlines as spaces in a terminal (X11, detected
+#   with xprop), Ctrl+V elsewhere
+# - ctrl+v / ctrl+shift+v : always that one, for a terminal auto doesn't
+#   recognize or a terminal panel in an IDE (ctrl+shift+v also turns
+#   newlines into spaces)
+paste-shortcut : auto
 
 # AI Post-Processing (optional):
 # Improve grammar, punctuation, and capitalization using local models via

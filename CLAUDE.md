@@ -73,7 +73,8 @@ User presses hotkey → xhisper.sh toggles recording state (a held shortcut
 ### Character Input
 
 - **ASCII (32-126)**: Typed directly via uinput keycodes (US QWERTY layout)
-- **Non-ASCII**: Clipboard paste (wl-copy/wl-paste or xclip)
+- **Anything else** (non-ASCII, newlines, tabs): pasted through the clipboard (wl-clipboard or xclip, behind the `clip_*` functions in xhisper.sh), one run of such characters per paste. `type_text` saves the clipboard before the first paste (text, else PNG) into `$XDG_RUNTIME_DIR/xhisper-clipboard/` (data, type, owner) and a background subshell restores it 1s after the last, unless the clipboard no longer holds the pasted text (the user copied something). A paste while another restore is pending (owner under 5s old) takes over that restore (rewrites owner) instead of saving the previous dictation as the clipboard; the older restore then exits. On X11, `focused_terminal` (xprop, the active window's WM_CLASS) picks `xhispertool paste-terminal` (Ctrl+Shift+V), and newlines become spaces there, as with ibus; `paste-shortcut` (auto, ctrl+v, ctrl+shift+v) can force either. `type-ascii-punctuation` (default on) first maps curly quotes, dashes (em dash → `--`), ellipses and special spaces to ASCII so they are typed
+- The daemon is restarted when `/proc/PID/exe` is no longer the installed `xhispertoold` (`make install` replaced it): an old daemon ignores commands it doesn't know
 
 The `ascii2keycode_map` in xhispertool.c maps ASCII to Linux keycodes.
 
@@ -99,6 +100,8 @@ Key settings:
 - `post-process-standard`: AI pass for standard text — auto (run cleanup model if set, else skip when parakeet punctuates; default), on (always), off (never; command/email unaffected)
 - `post-process-mode`: auto, standard, command, email
 - `post-process-timeout`: Max seconds for LLM formatting (on timeout the raw transcription is kept)
+- `type-ascii-punctuation`: on (default) or off — when typing, write typographic punctuation as ASCII so it is typed, not pasted
+- `paste-shortcut`: auto (default; Ctrl+Shift+V and newlines as spaces in a detected terminal), ctrl+v or ctrl+shift+v — how typing pastes what it can't type
 - `insert-method`: type (default; key by key via uinput) or ibus (one IBus commit, statuses as preedit, typing fallback where no IBus text field has focus; needs python3-gi + gir1.2-ibus-1.0)
 - `smart-insert`: on (default) or off, ibus only — `fit_to_context` in xhisper_ime.py adjusts spacing, first-word case and the final period to the IBus surrounding text. At commit it asks the field (RequireSurroundingText plus a hide/show of the preedit, a GTK trigger point) and fits first if a fresh answer comes within 40ms (IBus >= 1.5.28 clients always answer). Older clients send only changed text, so otherwise it commits as is and fits from the update sent after the commit (delete_surrounding_text + commit). Terminals are skipped; fields that never answer (Chrome) are remembered per context path
 

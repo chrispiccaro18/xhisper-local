@@ -8,7 +8,7 @@ benchmark decides a default.
 | # | Item | Effort | Status |
 |---|------|--------|--------|
 | 1 | [Parakeet at int8](#1-parakeet-at-int8) | Small | Done |
-| 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Not started |
+| 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Done |
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Not started |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Not started |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Not started |
@@ -77,6 +77,17 @@ Typing non-ASCII text should not clobber the clipboard or fail in terminals.
     (a shifted variant of `xhispertool paste`).
 - **Why:** both Voquill and Vocalinux save and restore the clipboard and
   switch to Ctrl+Shift+V in terminals.
+- **Shipped:** all three, behind `type-ascii-punctuation` (default on) for
+  the mapping. Newlines are pasted too and become spaces in terminals, as
+  with ibus. The clipboard is saved as text or PNG and restored 1s after
+  the last paste, unless something new was copied; a paste during that
+  second takes over the pending restore (from Vocalinux), so the original
+  comes back. `paste-shortcut` (auto, ctrl+v, ctrl+shift+v) overrides the
+  terminal detection, also from Vocalinux. The daemon restarts when
+  its binary was replaced, so the new `paste-terminal` command reaches it.
+  Found on the way: on X11 the copy never ran (`$CLIP_COPY` named a
+  function, not a variable), so every non-ASCII paste since the first
+  upstream version pasted whatever the clipboard already held.
 
 ## 3. Hold-to-talk with tap-to-toggle
 

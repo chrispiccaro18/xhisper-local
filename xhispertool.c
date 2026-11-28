@@ -31,7 +31,7 @@
 // Function prototypes
 void cleanup(void);
 void emit(int type, int code, int val);
-void do_paste(void);
+void do_paste(int shift);
 void type_char(unsigned char c);
 void do_backspace(void);
 void do_key(int keycode);
@@ -143,16 +143,28 @@ void emit(int type, int code, int val) {
     write(fd_uinput, &ie, sizeof(ie));
 }
 
-void do_paste() {
+// Ctrl+V, or Ctrl+Shift+V (shift): the paste shortcut of terminal emulators,
+// where Ctrl+V is a terminal control key
+void do_paste(int shift) {
     emit(EV_KEY, KEY_LEFTCTRL, 1);
     emit(EV_SYN, SYN_REPORT, 0);
     usleep(8000);
+    if (shift) {
+        emit(EV_KEY, KEY_LEFTSHIFT, 1);
+        emit(EV_SYN, SYN_REPORT, 0);
+        usleep(8000);
+    }
     emit(EV_KEY, KEY_V, 1);
     emit(EV_SYN, SYN_REPORT, 0);
     usleep(8000);
     emit(EV_KEY, KEY_V, 0);
     emit(EV_SYN, SYN_REPORT, 0);
     usleep(2000);
+    if (shift) {
+        emit(EV_KEY, KEY_LEFTSHIFT, 0);
+        emit(EV_SYN, SYN_REPORT, 0);
+        usleep(2000);
+    }
     emit(EV_KEY, KEY_LEFTCTRL, 0);
     emit(EV_SYN, SYN_REPORT, 0);
 }
@@ -308,7 +320,9 @@ int run_daemon() {
         if (n >= 1) {
             char cmd = buf[0];
             if (cmd == 'p') {
-                do_paste();
+                do_paste(0);
+            } else if (cmd == 'P') {
+                do_paste(1);
             } else if (cmd == 't' && n == 2) {
                 type_char((unsigned char)buf[1]);
             } else if (cmd == 'b') {
@@ -518,6 +532,7 @@ void show_usage() {
     fprintf(stderr,
         "Usage:\n"
         "  xhispertool paste            - Paste from clipboard (Ctrl+V)\n"
+        "  xhispertool paste-terminal   - Paste in a terminal (Ctrl+Shift+V)\n"
         "  xhispertool type <char>      - Type a single ASCII character\n"
         "  xhispertool backspace        - Press backspace\n"
         "  xhispertool wait-keys-released [MAX_MS]\n"
@@ -584,6 +599,9 @@ int run_client(int argc, char *argv[]) {
 
     if (strcmp(argv[1], "paste") == 0) {
         buf[0] = 'p';
+        len = 1;
+    } else if (strcmp(argv[1], "paste-terminal") == 0) {
+        buf[0] = 'P';
         len = 1;
     } else if (strcmp(argv[1], "backspace") == 0) {
         buf[0] = 'b';
