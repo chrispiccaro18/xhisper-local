@@ -9,7 +9,7 @@
 #   whisper-base in English and already outputs punctuation + capitalization,
 #   so standard dictation skips the LLM formatting pass entirely.
 #   Requires: pip3 install --break-system-packages onnx-asr
-#   First use downloads ~1GB to ~/.cache/xhisper/parakeet (one time).
+#   First use downloads ~660MB (int8) to ~/.cache/xhisper/parakeet (one time).
 # - whisper : the original faster-whisper engine
 transcription-engine : parakeet
 
@@ -18,13 +18,22 @@ transcription-engine : parakeet
 # - nemo-parakeet-tdt-0.6b-v3 : multilingual (25 languages, auto-detects)
 parakeet-model : nemo-parakeet-tdt-0.6b-v2
 
+# Parakeet quantization (parakeet engine only):
+# - int8 : same accuracy as full precision in about half the memory (~1GB
+#   instead of ~2.2GB), ~20% faster on CPU
+# - none : full precision
+# An install that has only the other precision's files keeps using them
+# while the ones set here download in the background (int8 ~660MB, full
+# precision ~2.5GB), and switches at the next model load.
+parakeet-quantization : int8
+
 # Transcription server (parakeet engine only):
 # Loading the model and warming up ONNX Runtime costs ~5s per dictation on a
 # laptop CPU, for under 1s of actual recognition. With the server on, the
 # model stays loaded between dictations: ~1s instead of ~5s. It starts when
 # recording begins, so the first load overlaps with you speaking, and exits
 # after transcription-server-idle minutes without a dictation, freeing its
-# ~2.5GB of RAM (0 = never). If the server is unavailable for any reason,
+# RAM, ~1GB with int8 (0 = never). If the server is unavailable for any reason,
 # xhisper falls back to the one-shot path.
 transcription-server      : on
 transcription-server-idle : 5

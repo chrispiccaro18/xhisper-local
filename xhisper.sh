@@ -10,12 +10,17 @@ SCRIPT_START_US=$(date +%s%6N)
 # Configuration (see default_xhisperrc or ~/.config/xhisper/xhisperrc):
 # - transcription-engine : parakeet or whisper (default parakeet)
 # - parakeet-model : onnx-asr model for the parakeet engine
+# - parakeet-quantization : int8 (default) or none (full precision). int8 has
+#   the same accuracy in about half the memory and is ~20% faster. An install
+#   with only the other precision's files keeps using them while the ones set
+#   here download in the background, and switches at the next model load.
 # - transcription-server : on or off (default on, parakeet only). Keeps the
 #   model loaded and warmed up between dictations (~1s instead of ~5s per
 #   transcription on a laptop CPU); started when recording begins so the load
 #   overlaps with speaking. Falls back to a one-shot run if unavailable.
 # - transcription-server-idle : minutes without a dictation before the server
-#   exits and frees the model's ~2.5GB (default 5; 0 = never)
+#   exits and frees the model's memory (~1GB int8, ~2.2GB full precision;
+#   default 5; 0 = never)
 # - transcription-streaming : on or off (default on, needs the server). The
 #   server transcribes at pauses while you speak, so a long dictation has
 #   little left to transcribe at stop. Dictations under 20s are transcribed
@@ -121,6 +126,7 @@ STATUS_MODE_FILE="/tmp/xhisper.status-mode"
 # Default configuration
 transcription_engine="parakeet"
 parakeet_model="nemo-parakeet-tdt-0.6b-v2"
+parakeet_quantization="int8"
 transcription_server="on"
 transcription_server_idle=5
 transcription_streaming="on"
@@ -171,6 +177,7 @@ if [ -f "$CONFIG_FILE" ]; then
     case "$key" in
       transcription-engine) transcription_engine="$value" ;;
       parakeet-model) parakeet_model="$value" ;;
+      parakeet-quantization) parakeet_quantization="$value" ;;
       transcription-server) transcription_server="$value" ;;
       transcription-server-idle) transcription_server_idle="$value" ;;
       transcription-streaming) transcription_streaming="$value" ;;
@@ -687,7 +694,8 @@ transcribe() {
   if [ "$transcription_engine" = "parakeet" ]; then
     # device: auto/cpu stay on CPU (pinned providers); cuda opts into the
     # GPU via onnxruntime-gpu — see xhisper_transcribe.py
-    cmd_args+=(--parakeet-model "$parakeet_model" --device "$model_device")
+    cmd_args+=(--parakeet-model "$parakeet_model" --parakeet-quantization "$parakeet_quantization"
+      --device "$model_device")
     use_transcription_server && cmd_args+=(--use-server)
   else
     cmd_args+=(--model "$model_name" --device "$model_device" --vad-min-silence-ms "$vad_min_silence_ms")
@@ -953,6 +961,7 @@ else
     stream_args=()
     use_streaming && stream_args=(--watch "$RECORDING")
     python3 "$TRANSCRIPT_SCRIPT" --start-server --parakeet-model "$parakeet_model" \
+      --parakeet-quantization "$parakeet_quantization" \
       --device "$model_device" --idle-minutes "$transcription_server_idle" \
       --log-file "$LOGFILE" "${stream_args[@]}" 2>>"$LOGFILE" &
   fi

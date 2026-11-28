@@ -7,7 +7,7 @@ benchmark decides a default.
 
 | # | Item | Effort | Status |
 |---|------|--------|--------|
-| 1 | [Parakeet at int8](#1-parakeet-at-int8) | Small | In progress |
+| 1 | [Parakeet at int8](#1-parakeet-at-int8) | Small | Done |
 | 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Not started |
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Not started |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Not started |
@@ -52,10 +52,12 @@ and loads about 25% faster, with no measurable accuracy loss.
   int8 and fp32 differ in 18 of 78 transcripts, 0.65% of words. The
   differences are mostly spelling variants (travelled/traveled, Betsey/Betsy,
   rare names) and punctuation, with mistakes in both directions.
-- **Next:** add `parakeet-quantization` and decide whether int8 becomes the
-  default. Existing installs would need the 661 MB of int8 files: download
-  them at install time, or keep using fp32 until they are present, so the
-  first dictation after an upgrade doesn't wait on a download.
+- **Shipped:** `parakeet-quantization` (int8 by default, or none). An
+  install that has only the other precision's files keeps using them and
+  downloads the requested ones in a detached process (staged, test-loaded,
+  then moved in), so no dictation waits on a download; the switch happens at
+  the next model load. Not done at install time: `make install` may run under
+  sudo, which would download into root's cache.
 
 ## 2. Clipboard handling for non-ASCII typing
 

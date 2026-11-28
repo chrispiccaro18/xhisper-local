@@ -189,15 +189,18 @@ Configuration is read from `~/.config/xhisper/xhisperrc`:
 |---------|-------------|-------------|
 | `transcription-engine` | `parakeet` or `whisper` | `parakeet` (default) |
 | `parakeet-model` | onnx-asr model name | `nemo-parakeet-tdt-0.6b-v2` |
+| `parakeet-quantization` | `int8` (same accuracy, about half the memory, ~20% faster) or `none` (full precision) | `int8` (default) |
 | `transcription-server` | Keep the parakeet model loaded between dictations (`on`/`off`) | `on` (default) |
 | `transcription-server-idle` | Minutes without a dictation before the server frees the model; `0` = never | `5` (default) |
 | `transcription-streaming` | Transcribe at your pauses while you speak, so long dictations have little left at stop (`on`/`off`, needs the server) | `on` (default) |
 
-**Why Parakeet?** It's ~2x more accurate than whisper-base in English and outputs punctuated, capitalized text natively — so standard dictation skips the LLM formatting pass entirely (faster, no Gemma spin-up). Gemma is still used for `command` and `email` modes. Long recordings (>25s) are automatically segmented with Silero VAD so nothing after a thinking pause is lost. First use downloads ~1GB to `~/.cache/xhisper/parakeet`.
+**Why Parakeet?** It's ~2x more accurate than whisper-base in English and outputs punctuated, capitalized text natively — so standard dictation skips the LLM formatting pass entirely (faster, no Gemma spin-up). Gemma is still used for `command` and `email` modes. Long recordings (>25s) are automatically segmented with Silero VAD so nothing after a thinking pause is lost. First use downloads ~660MB to `~/.cache/xhisper/parakeet`.
+
+**Parakeet quantization:** by default the model runs at int8. On 73 LibriSpeech clips and 5 real dictations (Intel i5-12500H, CPU) its word error rate matched full precision (2.78% vs 2.87%), it took 981MB of RAM after loading instead of 2198MB, and it transcribed ~20% faster. An install that has only the full-precision files keeps using them while the int8 files download in the background, and switches at the next model load (for the server, its next start). Set `parakeet-quantization : none` for full precision; the same applies in reverse, with int8 in use until the full-precision files are downloaded.
 
 **Parakeet models:** `nemo-parakeet-tdt-0.6b-v2` (English, best accuracy), `nemo-parakeet-tdt-0.6b-v3` (25 languages, auto-detects)
 
-**Transcription server:** loading Parakeet and ONNX Runtime's slow first run cost ~5s per dictation, for under 1s of actual recognition. With `transcription-server : on` (the default), a background process keeps the model loaded and warmed up between dictations. It starts when you begin recording, so the first load overlaps with you speaking, and exits after `transcription-server-idle` minutes (default 5) without a dictation, freeing its ~2.5GB of RAM. If it is unavailable for any reason, xhisper falls back to the one-shot path; if it is only busy, xhisper waits for it. One-shot transcriptions run one at a time, each loading its own model. Measured on an Intel i5-12500H laptop (CPU only), from the second keypress to typed text with cleanup-1:
+**Transcription server:** loading Parakeet and ONNX Runtime's slow first run cost ~5s per dictation, for under 1s of actual recognition. With `transcription-server : on` (the default), a background process keeps the model loaded and warmed up between dictations. It starts when you begin recording, so the first load overlaps with you speaking, and exits after `transcription-server-idle` minutes (default 5) without a dictation, freeing its RAM (~1GB with int8). If it is unavailable for any reason, xhisper falls back to the one-shot path; if it is only busy, xhisper waits for it. One-shot transcriptions run one at a time, each loading its own model. Measured on an Intel i5-12500H laptop (CPU only), from the second keypress to typed text with cleanup-1:
 
 | | One-shot | Server |
 |---|---|---|

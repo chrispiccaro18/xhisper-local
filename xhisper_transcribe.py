@@ -18,6 +18,7 @@ import socket
 import threading
 import argparse
 import logging
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -105,6 +106,24 @@ _PARAKEET_MODEL_DIR = (
     Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "xhisper" / "parakeet"
 )
 
+# onnx-asr quantization for the parakeet engine; "none" = full precision.
+# int8 on 73 LibriSpeech clips and 5 real dictations (i5-12500H): same word
+# error rate (2.78% vs 2.87%), 981MB resident after load instead of 2198MB,
+# ~20% faster.
+_DEFAULT_PARAKEET_QUANTIZATION = "int8"
+# A model missing from _PARAKEET_MODEL_DIR at the requested precision is
+# downloaded here, then moved in (see download_parakeet).
+_PARAKEET_DOWNLOAD_DIR = _PARAKEET_MODEL_DIR.with_name("parakeet-download")
+
+
+def _quantization(value):
+    """onnx-asr's quantization argument for a --parakeet-quantization value."""
+    return None if value in (None, "", "none") else value
+
+
+def _quantization_label(quantization) -> str:
+    return quantization or "full precision"
+
 
 def _wav_duration_s(audio_path: str):
     """Duration of a wav file in seconds, or None if unreadable."""
@@ -130,9 +149,16 @@ class ParakeetEngine:
     plain onnxruntime package); 'auto'/'cpu' pin the CPU execution provider
     explicitly, so the default stays on CPU even when the GPU wheel is
     installed (ORT would otherwise pick CUDA on its own).
+
+    quantization: onnx-asr's name ("int8") or "none" for full precision.
+    Until the requested files are downloaded, the other precision is used if
+    present (see _load).
     """
 
-    def __init__(self, model_name: str, device: str = "auto"):
+    def __init__(
+        self, model_name: str, device: str = "auto",
+        quantization: str = _DEFAULT_PARAKEET_QUANTIZATION,
+    ):
         try:
             import onnx_asr
         except ImportError as exc:
@@ -148,6 +174,7 @@ class ParakeetEngine:
 
         self.model_name = model_name
         self.device = device
+        self.requested_quantization = quantization  # as configured
         self._onnx_asr = onnx_asr
         self._vad = None  # silero, loaded on first use
         self._vad_model = None  # built on the first long clip
@@ -169,7 +196,7 @@ class ParakeetEngine:
                 )
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
 
-        self._model = onnx_asr.load_model(model_name, _PARAKEET_MODEL_DIR, providers=providers)
+        self._model, self.quantization = self._load(model_name, providers, _quantization(quantization))
 
         if device == "cuda":
             # ORT does NOT error when the CUDA provider fails to initialize (e.g.
@@ -190,6 +217,24 @@ class ParakeetEngine:
                     "--break-system-packages 'onnxruntime-gpu==1.24.4' "
                     "nvidia-curand-cu12 nvidia-cufft-cu12"
                 )
+
+    def _load(self, model_name: str, providers, quantization):
+        """The loaded model and the quantization it was loaded with."""
+        load = self._onnx_asr.load_model
+        try:
+            model = load(model_name, _PARAKEET_MODEL_DIR, quantization=quantization, providers=providers)
+            return model, quantization
+        except FileNotFoundError:
+            # onnx-asr downloads only into a model directory that does not
+            # exist yet, so an install that has just the other precision's
+            # files lands here (an upgrade from full precision, or a switch to
+            # it). Use those and fetch the requested ones for the next load.
+            other = _DEFAULT_PARAKEET_QUANTIZATION if quantization is None else None
+            model = load(model_name, _PARAKEET_MODEL_DIR, quantization=other, providers=providers)
+            _log("parakeet", f"no {_quantization_label(quantization)} files for {model_name} yet: "
+                 f"using {_quantization_label(other)} and downloading them in the background")
+            _start_download(model_name, quantization)
+            return model, other
 
     def warm_up(self):
         """
@@ -262,9 +307,87 @@ class ParakeetEngine:
         return session
 
 
-def transcribe_parakeet(audio_path: str, model_name: str, device: str = "auto") -> str:
+def transcribe_parakeet(
+    audio_path: str, model_name: str, device: str = "auto",
+    quantization: str = _DEFAULT_PARAKEET_QUANTIZATION,
+) -> str:
     """Transcribe one audio file with a freshly loaded Parakeet model."""
-    return ParakeetEngine(model_name, device).transcribe(audio_path)
+    return ParakeetEngine(model_name, device, quantization).transcribe(audio_path)
+
+
+def _start_download(model_name: str, quantization):
+    """Run download_parakeet in a detached process; returns immediately."""
+    try:
+        subprocess.Popen(
+            [
+                sys.executable, os.path.abspath(__file__), "--download-parakeet",
+                "--parakeet-model", model_name,
+                "--parakeet-quantization", quantization or "none",
+            ],
+            stdin=subprocess.DEVNULL,
+            # Not our stdout: xhisper.sh reads that to EOF for the text.
+            # stderr stays the xhisper log.
+            stdout=subprocess.DEVNULL,
+            # Its progress bars would fill the log with \r-joined lines
+            env={**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1"},
+            start_new_session=True,  # outlive a one-shot run
+        )
+    except OSError as exc:
+        _log("parakeet", f"cannot start the {_quantization_label(quantization)} download: {exc}")
+
+
+def download_parakeet(model_name: str, quantization):
+    """
+    Download a model at a quantization (None = full precision) and move its
+    files in beside the one in use, where the next model load picks them up.
+    It is fetched into a staging directory and loaded once there, so a broken
+    download never reaches the model directory; then data files move before
+    the model files that need them. One download at a time; a cut-off one
+    resumes.
+    """
+    label = _quantization_label(quantization)
+    try:
+        import onnx_asr
+        from onnx_asr.loader import create_asr_resolver
+    except ImportError as exc:
+        raise TranscriptionError(f"Error: cannot download {label} files: {exc}") from exc
+
+    _PARAKEET_DOWNLOAD_DIR.parent.mkdir(parents=True, exist_ok=True)
+    lock = _try_lock(_PARAKEET_DOWNLOAD_DIR.parent / "parakeet-download.lock")
+    if lock is None:
+        return  # already downloading
+    with lock:
+        try:  # already in place, from a download that just finished
+            create_asr_resolver(model_name, _PARAKEET_MODEL_DIR, offline=True).resolve_model(
+                quantization=quantization
+            )
+            return
+        except FileNotFoundError:
+            pass
+        _log("parakeet", f"downloading {label} files for {model_name}")
+        # offline=False: onnx-asr treats an existing directory (left by a
+        # cut-off download) as offline and would not resume.
+        files = create_asr_resolver(model_name, _PARAKEET_DOWNLOAD_DIR, offline=False).resolve_model(
+            quantization=quantization
+        )
+        onnx_asr.load_model(
+            model_name, _PARAKEET_DOWNLOAD_DIR, quantization=quantization,
+            providers=["CPUExecutionProvider"],
+        )
+        first, last = [], []
+        for path in files.values():
+            if path.suffix == ".onnx":
+                first.extend(path.parent.glob(f"{path.name}?data"))  # external data
+                last.append(path)
+            else:
+                first.append(path)
+        _PARAKEET_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+        for path in first + last:
+            target = _PARAKEET_MODEL_DIR / path.name
+            if not target.exists():  # config.json and vocab.txt are shared
+                os.replace(path, target)
+        shutil.rmtree(_PARAKEET_DOWNLOAD_DIR, ignore_errors=True)
+        _log("parakeet", f"{label} files for {model_name} in place, used from the next model load")
 
 
 # Streaming (parakeet engine, through the server).
@@ -643,11 +766,15 @@ def _send_line(conn: socket.socket, obj: dict):
         pass  # client gave up; nothing to report to
 
 
-def _server_log(message: str):
+def _log(source: str, message: str):
     """Timestamped like xhisper.sh's audit lines; stderr is the xhisper log."""
     now = time.time()
     stamp = time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now % 1 * 1000):03d}"
-    print(f"[{stamp}] server: {message}", file=sys.stderr, flush=True)
+    print(f"[{stamp}] {source}: {message}", file=sys.stderr, flush=True)
+
+
+def _server_log(message: str):
+    _log("server", message)
 
 
 class _ServerState:
@@ -657,12 +784,18 @@ class _ServerState:
         self.engine = engine
         self.session = None
 
-    def engine_for(self, model_name: str, device: str):
-        if self.engine is None or (model_name, device) != (self.engine.model_name, self.engine.device):
+    def engine_for(self, model_name: str, device: str, quantization: str):
+        wanted = (model_name, device, quantization)
+        if self.engine is None or wanted != (
+            self.engine.model_name, self.engine.device, self.engine.requested_quantization
+        ):
             self.end_session()
-            _server_log(f"loading {model_name} on {device} (config changed)")
-            self.engine = None  # free the old model first: two loaded is ~5GB
-            self.engine = ParakeetEngine(model_name, device)
+            _server_log(
+                f"loading {model_name} ({_quantization_label(_quantization(quantization))}) "
+                f"on {device} (config changed)"
+            )
+            self.engine = None  # free the old model first: two loaded is up to ~5GB
+            self.engine = ParakeetEngine(model_name, device, quantization)
         return self.engine
 
     def end_session(self):
@@ -691,7 +824,10 @@ def _handle_request(conn: socket.socket, state: _ServerState) -> bool:
     try:
         if cmd not in (None, "watch"):
             raise ValueError(f"unknown command {cmd!r}")
-        engine = state.engine_for(request["model"], request["device"])
+        engine = state.engine_for(
+            request["model"], request["device"],
+            request.get("quantization", _DEFAULT_PARAKEET_QUANTIZATION),
+        )
         audio_path = request["audio"]
         if cmd == "watch":
             state.end_session()
@@ -720,7 +856,7 @@ def _handle_request(conn: socket.socket, state: _ServerState) -> bool:
     return True
 
 
-def serve(model_name: str, device: str, idle_minutes: float):
+def serve(model_name: str, device: str, quantization: str, idle_minutes: float):
     """Run the transcription server in the foreground until idle or stopped."""
     server_dir = _server_dir()
     if server_dir is None:
@@ -748,11 +884,11 @@ def serve(model_name: str, device: str, idle_minutes: float):
         server.listen(4)
 
         start = time.perf_counter()
-        engine = ParakeetEngine(model_name, device)
+        engine = ParakeetEngine(model_name, device, quantization)
         loaded = time.perf_counter()
         engine.warm_up()
         _server_log(
-            f"ready: {model_name} on {device} "
+            f"ready: {model_name} ({_quantization_label(engine.quantization)}) on {device} "
             f"(load {loaded - start:.2f}s, warm-up {time.perf_counter() - loaded:.2f}s)"
         )
 
@@ -777,7 +913,9 @@ def serve(model_name: str, device: str, idle_minutes: float):
         lock.close()
 
 
-def start_server(model_name: str, device: str, idle_minutes: float, log_file: str = None):
+def start_server(
+    model_name: str, device: str, quantization: str, idle_minutes: float, log_file: str = None
+):
     """Launch a detached server unless one is running; returns immediately."""
     server_dir = _server_dir()
     if server_dir is None:
@@ -792,6 +930,7 @@ def start_server(model_name: str, device: str, idle_minutes: float, log_file: st
         [
             sys.executable, os.path.abspath(__file__), "--serve",
             "--parakeet-model", model_name,
+            "--parakeet-quantization", quantization,
             "--device", device,
             "--idle-minutes", str(idle_minutes),
         ],
@@ -825,12 +964,13 @@ def _server_call(request: dict, timeout_s: float) -> dict:
         return json.loads(_recv_line(conn))
 
 
-def transcribe_via_server(audio_path: str, model_name: str, device: str):
+def transcribe_via_server(audio_path: str, model_name: str, device: str, quantization: str):
     """Transcribe through a running server: the text, or None to fall back."""
     request = {
         "audio": str(Path(audio_path).resolve()),
         "model": model_name,
         "device": device,
+        "quantization": quantization,
     }
     try:
         # Generous timeout: a request can wait out the server's model load
@@ -845,7 +985,7 @@ def transcribe_via_server(audio_path: str, model_name: str, device: str):
     return reply.get("text", "")
 
 
-def watch_recording(audio_path: str, model_name: str, device: str) -> bool:
+def watch_recording(audio_path: str, model_name: str, device: str, quantization: str) -> bool:
     """
     Have the server stream a recording that is starting (see Streaming).
     Run in the background at record start; on failure the recording is just
@@ -856,6 +996,7 @@ def watch_recording(audio_path: str, model_name: str, device: str) -> bool:
         "audio": str(Path(audio_path).resolve()),
         "model": model_name,
         "device": device,
+        "quantization": quantization,
     }
     deadline = time.monotonic() + 10  # a just-started server binds in well under 1s
     while True:
@@ -883,7 +1024,7 @@ _model_slot = None  # held until exit, see _wait_for_model_slot
 def _wait_for_model_slot():
     """
     Wait until no other process is transcribing in-process: each loads a
-    model of its own (~2.5GB for parakeet, up to ~3GB for whisper large).
+    model of its own (~1-2.5GB for parakeet, up to ~3GB for whisper large).
     """
     global _model_slot
     server_dir = _server_dir()
@@ -919,6 +1060,20 @@ def main():
         default="nemo-parakeet-tdt-0.6b-v2",
         help="onnx-asr model name for the parakeet engine "
         "(nemo-parakeet-tdt-0.6b-v2 = English, nemo-parakeet-tdt-0.6b-v3 = multilingual)",
+    )
+    parser.add_argument(
+        "--parakeet-quantization",
+        default=_DEFAULT_PARAKEET_QUANTIZATION,
+        help="onnx-asr quantization for the parakeet engine: int8 (default; about "
+        "half the memory, ~20%% faster, same accuracy) or none (full precision). "
+        "Until its files are downloaded, the other precision is used if present "
+        "and they are fetched in the background",
+    )
+    parser.add_argument(
+        "--download-parakeet",
+        action="store_true",
+        help="Download --parakeet-model at --parakeet-quantization next to the "
+        "model files already there, then exit",
     )
     parser.add_argument(
         "--model",
@@ -998,18 +1153,29 @@ def main():
     if args.debug:
         logging.getLogger("faster_whisper").setLevel(logging.DEBUG)
 
+    quantization = args.parakeet_quantization
     try:
+        if args.download_parakeet:
+            download_parakeet(args.parakeet_model, _quantization(quantization))
+            return
         if args.serve:
-            serve(args.parakeet_model, args.device, args.idle_minutes)
+            serve(args.parakeet_model, args.device, quantization, args.idle_minutes)
             return
         if args.start_server or args.watch:
             if args.start_server:
-                start_server(args.parakeet_model, args.device, args.idle_minutes, args.log_file)
+                start_server(
+                    args.parakeet_model, args.device, quantization, args.idle_minutes, args.log_file
+                )
             if args.watch:
-                watch_recording(args.watch, args.parakeet_model, args.device)
+                watch_recording(args.watch, args.parakeet_model, args.device, quantization)
             return
     except TranscriptionError as e:
         print(e, file=sys.stderr)
+        sys.exit(1)
+    except Exception as e:
+        if not args.download_parakeet:
+            raise
+        _log("parakeet", f"{_quantization_label(_quantization(quantization))} download failed: {e}")
         sys.exit(1)
     if args.stop_server:
         if not stop_server():
@@ -1029,10 +1195,14 @@ def main():
         if args.engine == "parakeet":
             result = None
             if args.use_server:
-                result = transcribe_via_server(args.audio_file, args.parakeet_model, args.device)
+                result = transcribe_via_server(
+                    args.audio_file, args.parakeet_model, args.device, quantization
+                )
             if result is None:
                 _wait_for_model_slot()
-                result = transcribe_parakeet(args.audio_file, args.parakeet_model, args.device)
+                result = transcribe_parakeet(
+                    args.audio_file, args.parakeet_model, args.device, quantization
+                )
         else:
             _wait_for_model_slot()
             result = transcribe_file(
