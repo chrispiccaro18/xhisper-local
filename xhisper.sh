@@ -999,6 +999,7 @@ hold_dictation() {
   if use_ime && ime_client begin --log-file "$LOGFILE" \
        --focus-wait-until "$(ime_focus_deadline)" -- "(transcribing...)"; then
     STATUS_MODE="ime"
+    IME_STATUS="(transcribing...)"
     audit "PREEDIT [(transcribing...)]"
   fi
   RECORDING_STATUS_TYPED=""
@@ -1053,10 +1054,14 @@ ime_focus_deadline() {
 
 # Replace the status message with preedit text: shown at the cursor but
 # never part of the document, so there is nothing to delete afterwards and
-# no hotkey modifiers to wait for
+# no hotkey modifiers to wait for. Skipped if it is already showing:
+# IME_STATUS is the status shown last, by this or by "begin" (a hold begins
+# with "(transcribing...)", which finish_dictation then sets again).
+IME_STATUS=""
 ime_status() {
+  [ "$1" = "$IME_STATUS" ] && return 0
   audit "PREEDIT [$1]"
-  ime_client status -- "$1"
+  ime_client status -- "$1" && IME_STATUS="$1"
 }
 
 # Insert the final text at the cursor. With the input method, commit it as
@@ -1252,6 +1257,7 @@ else
     if ime_client begin --log-file "$LOGFILE" --focus-wait-until "$(ime_focus_deadline)" \
          -- "(recording...)"; then
       STATUS_MODE="ime"
+      IME_STATUS="(recording...)"
       audit "PREEDIT [(recording...)]"
     else
       STATUS_MODE="type"  # no IBus text field has focus
