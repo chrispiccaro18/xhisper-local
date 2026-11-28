@@ -50,10 +50,14 @@ User presses hotkey → xhisper.sh toggles recording state (a held shortcut
   ├─ First press: start the transcription server if not running (parakeet,
   │  transcription-server on), have it follow the recording (transcription-
   │  streaming on), and preload the Ollama model post-processing will
-  │  likely use → pw-record starts → types "(recording...)"
-  │  (insert-method ibus: shows it as preedit instead, unless no IBus
-  │  text field has focus)
-  └─ Second press: kill pw-record → check silence
+  │  likely use → pw-record starts → press_is_hold: shortcut still down
+  │  500ms after the press (hold-to-talk on, key state available)?
+  │  ├─ Tap: types "(recording...)" (insert-method ibus: shows it as
+  │  │  preedit instead, unless no IBus text field has focus)
+  │  └─ Hold (hold_dictation): plays hold-sound, waits for the release
+  │     (wait-keys-released, up to 5 min), stops pw-record and runs
+  │     finish_dictation itself; nothing was typed, so no 14 backspaces
+  └─ Second press: kill pw-record → finish_dictation: check silence
       ├─ Silent: type "(no sound detected)", exit
       └─ Not silent:
           ├─ transcribe via parakeet (default; through the server when on)
@@ -102,6 +106,7 @@ Key settings:
 - `post-process-timeout`: Max seconds for LLM formatting (on timeout the raw transcription is kept)
 - `type-ascii-punctuation`: on (default) or off — when typing, write typographic punctuation as ASCII so it is typed, not pasted
 - `paste-shortcut`: auto (default; Ctrl+Shift+V and newlines as spaces in a detected terminal), ctrl+v or ctrl+shift+v — how typing pastes what it can't type
+- `hold-to-talk`: on (default) or off — a shortcut held past 500ms records until released; a tap toggles. `hold-sound`: on (default) or off — a short sound (freedesktop audio-volume-change, via pw-play/paplay) when a hold is recognized, since no status can show while the keys are down
 - `insert-method`: type (default; key by key via uinput) or ibus (one IBus commit, statuses as preedit, typing fallback where no IBus text field has focus; needs python3-gi + gir1.2-ibus-1.0)
 - `smart-insert`: on (default) or off, ibus only — `fit_to_context` in xhisper_ime.py adjusts spacing, first-word case and the final period to the IBus surrounding text. At commit it asks the field (RequireSurroundingText plus a hide/show of the preedit, a GTK trigger point) and fits first if a fresh answer comes within 40ms (IBus >= 1.5.28 clients always answer). Older clients send only changed text, so otherwise it commits as is and fits from the update sent after the commit (delete_surrounding_text + commit). Terminals are skipped; fields that never answer (Chrome) are remembered per context path
 

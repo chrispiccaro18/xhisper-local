@@ -150,9 +150,9 @@ xhisper --mode=standard    # Plain text formatting
 
 ## Usage
 
-Simply run `xhisper` twice (via your keybinding):
-- **First run**: Starts recording (shows `(recording...)`)
-- **Second run**: Stops and transcribes (shows `(transcribing...)`), then types the result at your cursor. A `(formatting...)` step appears only when an AI pass actually applies (see the matrix below).
+Tap your shortcut to start and again to stop, or hold it while you speak:
+- **Tap** (released within half a second): starts recording and shows `(recording...)`. The next tap stops and transcribes (shows `(transcribing...)`), then types the result at your cursor. A `(formatting...)` step appears only when an AI pass actually applies (see the matrix below).
+- **Hold**: records until you let go, then transcribes the same way. A short sound plays when the hold is recognized; no `(recording...)` appears, because the shortcut's keys are down and hold the focus meanwhile. Needs key state (see Troubleshooting, "Holding the shortcut"); `hold-to-talk : off` makes every press a toggle, and `hold-sound : off` silences the sound.
 
 **Which pipeline runs?** Engine, mode, and configured models combine like this (`cleanup-model` = the fast 0.6B cleanup pass, `post-process-model` = an instruct LLM like Gemma):
 
@@ -352,7 +352,7 @@ This achieves ~1.5s end-to-end for standard dictation (transcription + the 0.6B 
 
 **Holding the shortcut**: xhisper waits until you let go of the shortcut's keys before it types or inserts anything, for up to 2s. Keys typed while they are down would arrive combined with the shortcut's modifiers, or on X11 go to the shortcut instead of the app, and IBus sees no text field until then. It reads the key state from the keyboards (`/dev/input`, readable with the `input` group) or, on X11, from the X server; `xhisper --log` shows `KEYS released after …ms (evdev)` or `(x11)` when it waited. On Wayland without the `input` group it can't tell (the log says `no key state available`) and assumes you let go within 350ms of the press. Holding a press longer there can garble what it types meanwhile, and since the stop press deletes the 14 characters of `(recording...)`, text before the cursor can lose up to 14 characters if the status never appeared.
 
-Holding the shortcut also makes the desktop repeat it, about 30 times a second after half a second. xhisper ignores those repeats for as long as you hold it (the log notes `PRESS held for …ms: ignored N key repeats`), so one press is one toggle however long it lasts. Let go before pressing again: a press within a quarter of a second of the last repeat counts as one more. Without key state it treats the first second of a press as held.
+Holding the shortcut also makes the desktop repeat it, about 30 times a second after half a second. xhisper ignores those repeats for as long as you hold it (the log notes `PRESS held for …ms: ignored N key repeats`), so one press is one dictation however long it lasts: a hold records until you let go (`HOLD released after …ms`), or with `hold-to-talk : off` it toggles once. Let go before pressing again: a press within a quarter of a second of the last repeat counts as one more. Without key state there is no hold-to-talk, and it treats the first second of a press as held.
 
 **First run is slow**: Models download on first use and are cached in `~/.cache/xhisper/parakeet/` (Parakeet ~1GB), `~/.cache/huggingface/hub/` (Whisper) and `~/.ollama/models/` (Ollama). Pre-warm before your first dictation:
 ```sh
@@ -372,6 +372,7 @@ This is a fork of [xhisper](https://github.com/imaginalnika/xhisper) by [imagina
 - **Streaming transcription** — the server transcribes at your pauses while you speak, cutting only at sentence ends two passes agree on, so long dictations have little left at stop
 - **Text insertion through IBus** (`insert-method: ibus`) — the whole dictation as one input-method commit instead of key-by-key typing, with status messages as preedit text
 - **Smart insertion** (`smart-insert`, with IBus) — fits spacing, capitalization and the final period to the text around the cursor
+- **Hold-to-talk** — hold the shortcut while you speak and let go to stop; a quick tap still toggles (`hold-to-talk`)
 - **Waits for the shortcut's release** — reads the key state (kernel or X11) instead of pausing a fixed time, so typing starts as soon as you let go, however long you hold the keys
 - **Long-dictation safety** — VAD segmentation for long clips, tunable pause threshold (`vad-min-silence-ms`), and timeout-killed formatting falls back to raw text instead of truncating
 - **Local Whisper transcription** via `faster-whisper` (no Groq API)

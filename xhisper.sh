@@ -66,6 +66,12 @@ SCRIPT_START_US=$(date +%s%6N)
 #   pastes what it can't type. auto: Ctrl+Shift+V with newlines as spaces in
 #   a terminal (X11, detected with xprop), else Ctrl+V. The other two force
 #   one, for a terminal auto misses or a terminal panel in an IDE.
+# - hold-to-talk : on (default) or off. on: a shortcut still held 500ms after
+#   the press records until it is released; a quicker tap toggles as before.
+#   Needs key state (X11, or Wayland with the input group); without it,
+#   toggle only. A held dictation shows no "(recording...)": the shortcut's
+#   keys are down and hold the focus. hold-sound (on, default) plays a short
+#   sound instead when the hold is recognized.
 # Note: model-language, transcription-prompt, and vad-min-silence-ms apply to
 # the whisper engine only; parakeet v2 is English-only, v3 auto-detects.
 
@@ -158,6 +164,8 @@ insert_method="type"
 smart_insert="on"
 type_ascii_punctuation="on"
 paste_shortcut="auto"
+hold_to_talk="on"
+hold_sound="on"
 
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/xhisper/xhisperrc"
 
@@ -211,6 +219,8 @@ if [ -f "$CONFIG_FILE" ]; then
       smart-insert) smart_insert="$value" ;;
       type-ascii-punctuation) type_ascii_punctuation="$value" ;;
       paste-shortcut) paste_shortcut="$value" ;;
+      hold-to-talk) hold_to_talk="$value" ;;
+      hold-sound) hold_sound="$value" ;;
     esac
   done < "$CONFIG_FILE"
 fi
@@ -933,6 +943,68 @@ wait_for_key_release() {
   fi
 }
 
+# Hold-to-talk: a shortcut still down HOLD_TAP_MS after the press records
+# until it is released; a quicker tap toggles. While it is held, its keys
+# combine with anything typed and its key grab keeps the focus (and IBus)
+# off the text field, so the hold shows no status until the release, and
+# plays a sound when recognized instead. The key repeats it sends meanwhile
+# find the press lock taken and exit (see hold_press_lock).
+HOLD_TAP_MS=500
+HOLD_MAX_MS=300000  # a key down for 5 minutes is stuck: stop there
+HOLD_SOUND=/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga
+
+# Whether this press is a hold. A tap's release also counts as the press's
+# key release (KEYS_RELEASED). Without key state there are no holds.
+press_is_hold() {
+  [ "$hold_to_talk" = "on" ] || return 1
+  local wait_ms out
+  wait_ms=$(( HOLD_TAP_MS - ($(date +%s%6N) - SCRIPT_START_US) / 1000 ))
+  (( wait_ms < 0 )) && wait_ms=0  # a slow start (the daemon's): one look
+  out=$("$XHISPERTOOL" wait-keys-released "$wait_ms" 2>/dev/null)
+  case $? in
+    0) KEYS_RELEASED=1
+       [ "${out#* }" != "0" ] && audit "KEYS released after ${out#* }ms (${out%% *}): a tap"
+       return 1 ;;
+    3) return 0 ;;
+    *) return 1 ;;  # no key state: wait_for_key_release falls back
+  esac
+}
+
+play_hold_sound() {
+  [ "$hold_sound" = "on" ] && [ -f "$HOLD_SOUND" ] || return 0
+  if command -v pw-play > /dev/null; then
+    pw-play "$HOLD_SOUND" > /dev/null 2>&1 &
+  elif command -v paplay > /dev/null; then
+    paplay "$HOLD_SOUND" > /dev/null 2>&1 &
+  fi
+}
+
+# The start press of a hold: record until the release, then finish the
+# dictation here. Nothing was typed, so the statuses begin after the release.
+hold_dictation() {
+  local out
+  echo "hold" > "$STATUS_MODE_FILE"
+  audit "HOLD: recording until the shortcut is released"
+  play_hold_sound
+  out=$("$XHISPERTOOL" wait-keys-released "$HOLD_MAX_MS" 2>>"$LOGFILE")
+  [ $? -eq 3 ] && audit "KEYS still held after ${HOLD_MAX_MS}ms: stopping"
+  KEYS_RELEASED=1
+  # Stopped meanwhile by another run (xhisper started by hand, say), which
+  # finishes the dictation
+  kill -0 "$record_pid" 2>/dev/null || exit 0
+  stop_recording
+  rm -f "$STATUS_MODE_FILE"
+  audit "HOLD released after $(( ($(date +%s%6N) - SCRIPT_START_US) / 1000 ))ms"
+  STATUS_MODE="type"
+  if use_ime && ime_client begin --log-file "$LOGFILE" \
+       --focus-wait-until "$(ime_focus_deadline)" -- "(transcribing...)"; then
+    STATUS_MODE="ime"
+    audit "PREEDIT [(transcribing...)]"
+  fi
+  RECORDING_STATUS_TYPED=""
+  finish_dictation
+}
+
 # True if process $1 exits within ~0.3s (15 polls, 20ms apart)
 exits_within_status_grace() {
   local i
@@ -1017,21 +1089,10 @@ insert_text() {
   type_text "$text"
 }
 
-# Main
-
-# Find recording process, if so then stop it
-if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
-  stop_recording
-
-  # How the start press showed "(recording...)". No file: the start press is
-  # still setting up the input method (a very quick second press), so there
-  # is no typed status to delete.
-  STATUS_MODE=$(cat "$STATUS_MODE_FILE" 2>/dev/null)
-  rm -f "$STATUS_MODE_FILE"
-  if [ -z "$STATUS_MODE" ]; then
-    use_ime && STATUS_MODE="ime" || STATUS_MODE="type"
-  fi
-
+# Transcribe the stopped recording and insert the text. STATUS_MODE says how
+# statuses are shown (ime: preedit, type: typed); RECORDING_STATUS_TYPED
+# whether a typed "(recording...)" is at the cursor, to delete first.
+finish_dictation() {
   # Check if recording is silent
   if is_silent "$RECORDING"; then
     if [ "$STATUS_MODE" = "ime" ]; then
@@ -1040,7 +1101,7 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
       ime_client end
     else
       wait_for_key_release
-      delete_n_chars 14 # "(recording...)"
+      [ -n "$RECORDING_STATUS_TYPED" ] && delete_n_chars 14 # "(recording...)"
       type_text "(no sound detected)"
       sleep 0.6
       delete_n_chars 19 # "(no sound detected)"
@@ -1063,7 +1124,7 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
     # typing and deleting the status takes on screen (~0.3s): for a short
     # dictation it would only delay the text.
     wait_for_key_release
-    delete_n_chars 14 # "(recording...)"
+    [ -n "$RECORDING_STATUS_TYPED" ] && delete_n_chars 14 # "(recording...)"
     if exits_within_status_grace "$transcribe_pid"; then
       wait "$transcribe_pid"
       TRANSCRIBE_STATUS=$?
@@ -1131,6 +1192,26 @@ if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
   insert_text "$FINAL_TEXT"
 
   rm -f "$RECORDING"
+}
+
+# Main
+
+# Find recording process, if so then stop it
+if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
+  stop_recording
+
+  # How the start press showed "(recording...)". No file: the start press is
+  # still deciding (a very quick second press), so nothing was typed yet;
+  # "hold": a held dictation shows no status until its release.
+  STATUS_MODE=$(cat "$STATUS_MODE_FILE" 2>/dev/null)
+  rm -f "$STATUS_MODE_FILE"
+  RECORDING_STATUS_TYPED=""
+  case "$STATUS_MODE" in
+    type) RECORDING_STATUS_TYPED=1 ;;
+    ime) ;;
+    *) use_ime && STATUS_MODE="ime" || STATUS_MODE="type" ;;
+  esac
+  finish_dictation
 else
   # No recording running, so start
   rm -f "$STATUS_MODE_FILE"
@@ -1152,15 +1233,21 @@ else
   fi
   preload_post_process_model &
 
+  # Record first: speech must not wait for the input method's service to
+  # start, for a status to be typed or for the press to show it is a hold
+  pw-record --channels=1 --rate=16000 "$RECORDING" &
+  record_pid=$!
+  # Until the hotkey's keys are up, the shortcut's key grab keeps the focus
+  # off the text field and IBus reports no field: decide after the release.
+  # Meanwhile, start the input method's service if it isn't running (~0.1s).
+  use_ime && ime_client start --log-file "$LOGFILE" &
+
+  if press_is_hold; then
+    hold_dictation
+    exit
+  fi
+
   if use_ime; then
-    # Record first: the input method's first use starts its service, and
-    # speech must not wait for that
-    pw-record --channels=1 --rate=16000 "$RECORDING" &
-    record_pid=$!
-    # Until the hotkey's keys are up, the shortcut's key grab keeps the focus
-    # off the text field and IBus reports no field: decide after the release.
-    # Meanwhile, start the input method's service if it isn't running (~0.1s).
-    ime_client start --log-file "$LOGFILE" &
     wait_for_key_release
     if ime_client begin --log-file "$LOGFILE" --focus-wait-until "$(ime_focus_deadline)" \
          -- "(recording...)"; then
@@ -1183,9 +1270,11 @@ else
     fi
     wait "$record_pid"
   else
-    echo "type" > "$STATUS_MODE_FILE"
     wait_for_key_release
+    # As above: a second press may already have stopped it, with no status
+    kill -0 "$record_pid" 2>/dev/null || exit 0
+    echo "type" > "$STATUS_MODE_FILE"
     type_text "(recording...)"
-    pw-record --channels=1 --rate=16000 "$RECORDING"
+    wait "$record_pid"
   fi
 fi

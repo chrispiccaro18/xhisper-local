@@ -138,6 +138,15 @@ type-ascii-punctuation : on
 #   newlines into spaces)
 paste-shortcut : auto
 
+# Hold-to-talk: a shortcut still held half a second after the press records
+# until you let go; a quicker tap toggles (tap to start, tap to stop). A
+# held dictation shows no "(recording...)" (the shortcut's keys are down and
+# hold the focus); hold-sound plays a short sound when the hold is
+# recognized. Needs key state: X11, or Wayland with the input group.
+# off = every press toggles.
+hold-to-talk : on
+hold-sound   : on
+
 # AI Post-Processing (optional):
 # Improve grammar, punctuation, and capitalization using local models via
 # Ollama — a fast dedicated cleanup model for standard text, and/or an

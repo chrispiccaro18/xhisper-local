@@ -9,7 +9,7 @@ benchmark decides a default.
 |---|------|--------|--------|
 | 1 | [Parakeet at int8](#1-parakeet-at-int8) | Small | Done |
 | 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Done |
-| 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Not started |
+| 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Done |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Not started |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Not started |
 
@@ -108,6 +108,14 @@ toggle.
     a start sound instead.
   - Needs key state: X11, or Wayland with the input group. Without it,
     toggle only.
+- **Shipped:** `hold-to-talk : on` (default) and `hold-sound : on`. The
+  start press records first, then checks whether the shortcut is still down
+  500ms after the press; if so it plays the sound, waits for the release (up
+  to 5 minutes) and finishes the dictation itself. The press lock needed no
+  change: the desktop's key repeats keep it held for the whole hold. The
+  stop logic moved into `finish_dictation`, which deletes a typed
+  "(recording...)" only if one was typed. Typing mode now starts the
+  recorder before the status too, as ibus mode already did.
 
 ## 4. VAD-based no-speech check
 
