@@ -1,9 +1,15 @@
 # Roadmap
 
-Five improvements borrowed from [Voquill](https://github.com/voquill/voquill)
-(commit 2a38947) and [Vocalinux](https://github.com/VocaHQ/vocalinux)
-(commit 6cf174e), ranked by value for effort. Item 1 runs first because its
-benchmark decides a default.
+Improvements borrowed from other dictation tools, each batch ranked by value
+for effort.
+
+- Items 1-5 come from [Voquill](https://github.com/voquill/voquill)
+  (commit 2a38947) and [Vocalinux](https://github.com/VocaHQ/vocalinux)
+  (commit 6cf174e). Item 1 ran first because its benchmark decided a default.
+- Items 6-12 come from [Hex](https://github.com/anomalyco/hex) (commit
+  3392a4b), a Rust dictation app for macOS, Windows and Linux that also
+  defaults to Parakeet. Item 7 starts with a measurement that decides whether
+  it is needed.
 
 | # | Item | Effort | Status |
 |---|------|--------|--------|
@@ -12,6 +18,13 @@ benchmark decides a default.
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Done |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
+| 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Planned |
+| 7 | [Server memory after long dictations](#7-server-memory-after-long-dictations) | Small | Planned |
+| 8 | [Filler words without a model](#8-filler-words-without-a-model) | Small | Planned |
+| 9 | [`xhisper --cancel`](#9-xhisper---cancel) | Small | Planned |
+| 10 | [Mute or pause media while dictating](#10-mute-or-pause-media-while-dictating) | Small-medium | Planned |
+| 11 | [Streamed text as preedit](#11-streamed-text-as-preedit) | Medium | Planned |
+| 12 | [Vocabulary biasing for Parakeet](#12-vocabulary-biasing-for-parakeet) | Large | Planned |
 
 ## 1. Parakeet at int8
 
@@ -152,27 +165,201 @@ wrong window or gets eaten is not lost.
   the dictation shortcut, even mid-hold. The clipboard setup moved ahead of
   the press lock for that.
 
+## 6. Release tail for hold-to-talk
+
+Keep recording briefly after a hold is released, so a last word still being
+spoken when the keys come up is not cut.
+
+- **Now:** `hold_dictation` in `xhisper.sh` calls `stop_recording` as soon as
+  `wait-keys-released` reports the release.
+- **Change:** keep recording about 200ms after the release, then stop. Hex
+  shortens the tail when the audio was already quiet before the release
+  (it keeps max(40ms, 200ms minus the quiet time)); a fixed 200ms is the
+  simple version.
+- **Why:** Hex replayed 10 real clips with the release moved: releasing on
+  time or up to 200ms late kept the last word 10/10, 50ms early 9/10, 100ms
+  early 7/10, 200ms early 2/10.
+- **Cost:** the stop comes up to 200ms later. The tail catches the key-up
+  click, which the VAD check scores 0.33 at most, so a dictation that ends
+  in a pause still reuses the latest streaming pass.
+- **Toggle stop:** Hex adds the tail to a toggle's stop press too. Here the
+  stop press keeps recording until a new `xhisper.sh` run reaches
+  `stop_recording`; measure that delay before adding a tail there.
+
+## 7. Server memory after long dictations
+
+The transcription server may hold the memory of its largest input until it
+exits.
+
+- **Now:** the server keeps Parakeet loaded between dictations: 981MB
+  resident after load at int8, 1933MB peak in item 1's benchmark.
+  onnxruntime's CPU memory arena grows to the largest input it has seen and
+  does not give memory back by default. Streaming passes run on up to 30s of
+  uncut audio, so ordinary long dictations reach that peak. Not measured on
+  the server yet.
+- **Measure first:** the server's RSS after load, after a 60s dictation, and
+  after a short one that follows.
+- **Change, if it stays high:** load with an `onnxruntime.SessionOptions`
+  whose `enable_cpu_mem_arena` is off (`onnx_asr.load_model` takes
+  `sess_options`), or shrink the arena after each run (the
+  `memory.enable_memory_arena_shrinkage` run option, which needs onnx-asr's
+  private sessions). Compare speed before and after.
+- **Why:** Hex found its runtime holding 1195MB after a 45s input against
+  792MB loaded, and now drops that scratch after every run (802MB after the
+  next run).
+
+## 8. Filler words without a model
+
+Remove "um" and "uh" when no LLM pass runs.
+
+- **Now:** with the default setup (parakeet, `post-process-standard : auto`,
+  no `cleanup-model`), standard text gets no AI pass, so fillers Parakeet
+  writes down are typed. Item 4's live tests typed "Uh" and "Mm-mm-mm.".
+- **Change:** drop um, umm, uh, uhh, erm, er and ah before the corrections
+  and the LLM step, behind a setting. Hex's rules: whole words only,
+  lowercase or with only the first letter capitalized ("umbrella", "error",
+  "ER" stay); a comma or ellipsis after the filler goes with it; a
+  capitalized filler at a sentence start passes its capital to the next
+  word; line breaks stay.
+- **English only:** "er" and "um" are ordinary German and Portuguese words.
+  Apply it for `nemo-parakeet-tdt-0.6b-v2` and for whisper with
+  `model-language : en`; skip v3 and auto-detect.
+- **No speech:** a transcription that is empty afterward reports "(no speech
+  detected)", the first idea under Coughs and throat clears below. Hex's
+  list has no mm or hmm, so "Mm-mm-mm." would still be typed; adding them
+  means "Hmm." alone can't be dictated.
+- **Why:** Hex ships it (Labs › Remove filler words), with no model.
+
+## 9. `xhisper --cancel`
+
+Discard a recording without transcribing it.
+
+- **Now:** a recording can only be stopped, which transcribes and types it.
+  A dictation started by mistake has to be deleted by hand afterward.
+- **Change:** `xhisper --cancel` stops pw-record, removes the status
+  ("(recording...)" by 14 backspaces if typed, or ends the preedit),
+  deletes the recording and types nothing. It exits before the press lock,
+  as `--last` does. It's bound to its own shortcut and applies to toggle
+  dictations; a hold ends at its release.
+- **Constraint:** the streaming server is following the recording; its
+  session has to end too, without transcribing.
+- **Why:** Hex cancels a tap-mode recording with Escape, or with
+  `hex dictation cancel` from a desktop keybinding.
+
+## 10. Mute or pause media while dictating
+
+Keep music and video out of the recording.
+
+- **Now:** audio playing through the speakers is recorded with the voice, and
+  speech or singing in it can pass the VAD and be transcribed. Not tested.
+- **Change:** a setting (off, mute, pause). Mute: `wpctl set-mute
+  @DEFAULT_AUDIO_SINK@ 1` (or `pactl`) if the output was not muted. Pause:
+  pause the MPRIS players that are playing (over D-Bus, or `playerctl`).
+  Restore at the stop, before transcription, and only what xhisper changed.
+  A tap acts at once; a hold once `press_is_hold` decides, as Hex waits
+  300ms so chords and short taps never mute.
+- **Constraints:** `hold-sound` plays through the same output, so it must
+  play before muting (or use pause). A run killed mid-dictation would leave
+  the output muted: keep what was changed in a runtime file and restore it
+  at the next run.
+- **Why:** Hex does both (`wpctl` or `pactl`, MPRIS over D-Bus) and restores
+  only what it changed.
+
+## 11. Streamed text as preedit
+
+Show the words transcribed so far while recording, instead of
+"(recording...)".
+
+- **Now:** with `insert-method : ibus`, the preedit shows "(recording...)"
+  until the stop. With `transcription-streaming`, the server already
+  transcribes at pauses during the recording, but only the final text is
+  used.
+- **Change:** the server reports each pass's text (the cut parts plus the
+  latest pass), and `xhisper_ime.py` shows it as preedit while recording.
+  At the stop it becomes "(transcribing...)" and then the commit, as now.
+  The provisional text is never typed or committed.
+- **Constraints:**
+  - ibus only: a typed status can't be updated without backspacing it.
+  - Tap dictations only: during a hold the key grab keeps IBus focus on its
+    placeholder (item 3), so no preedit shows until the release.
+  - Text arrives in pieces, at pauses, not word by word.
+  - The LLM step can change the final text, so the commit may differ from
+    the preedit.
+  - Needs a channel from the server to the IBus service.
+- **Why:** Hex's Labs › Live typing shows its stream's words as preedit on
+  wlroots compositors, unverified on a real one; the IBus half is already
+  proven here on GNOME.
+
+## 12. Vocabulary biasing for Parakeet
+
+Steer Parakeet toward names and terms it mishears.
+
+- **Now:** `transcription-corrections` fixes known mishearings after the
+  fact (`clawed code=Claude Code`); each wrong form has to be listed.
+  Parakeet itself can't be steered toward a term.
+- **Change (Hex's approach, in its transcribe.cpp fork):** after the greedy
+  TDT decode, find spans of up to 4 words that look or sound like a listed
+  term. Score the term's tokens on the same encoder frames, from the same
+  decoder state, and replace the span when the term's score plus a boost
+  per token beats the heard words'. Hex's boosts are off, light, normal and
+  strong (nats per token), with up to 128 terms; it skips terms under 5
+  letters unless they have a "sounds like" spelling. Exact "sounds like"
+  spellings are replaced with no scoring, as `transcription-corrections`
+  already does.
+- **Here:** onnx-asr runs the TDT decoding loop in Python over its
+  decoder-joint session, so a rescoring pass can reuse the encoder output.
+  It needs onnx-asr internals (a subclass or patch of its decoder), word
+  timings from the tokens, and a "sounds like" matcher.
+- **Risk:** the largest item. The gain is for terms that corrections can't
+  cover in every misheard form; measure on dictations with known terms,
+  with and without the boost.
+
 ## Later / not planned
 
 - **Coughs and throat clears.** Item 4's VAD check stops clicks and room
   tone, but live holds with a throat clear, a cough or background noise
   still typed "Mm-mm-mm.", "Uh mm mm mm." and "Ha sign.": the VAD scored
-  them as speech (0.5 or more). Two ideas:
+  them as speech (0.5 or more). Three ideas:
   - Treat a transcription made only of fillers (uh, um, mm, hmm, ah...) as
     no speech. That catches two of those three, with streaming off and the
     whisper engine too; the cost is that "Hmm." alone can't be dictated.
+    Item 8 does this for its filler list.
   - Measure real coughs and throat clears against short, soft and
     whispered words from the same mic, to see whether a higher VAD
     threshold separates them (speech scored 0.996+ even for one word).
     Logging the VAD peak of every streamed dictation would help there.
+  - Require a minimum run of speech instead of one hop over the threshold.
+    Hex asks for at least 160ms of detected speech, at a threshold of 0.4
+    (0.5 missed a whisper at -43 dBFS). It hasn't measured coughs either.
 - **Experiment: Intel iGPU through OpenVINO.** onnxruntime's OpenVINO backend
   could run Parakeet on an Intel iGPU (Iris Xe). Unknown payoff; try it after
-  int8, which may make CPU fast enough.
+  int8, which may make CPU fast enough. Hex's Vulkan backend ran a 35s clip
+  at about 0.4x real time on a UHD 620 and an Iris Plus 655, far slower than
+  int8 on the CPU here (0.072); it times the iGPU against the CPU once and
+  keeps the faster. Iris Xe is faster than those two.
+- **First words on a cold microphone.** xhisper opens the microphone at the
+  press. Hex keeps it open between dictations and includes up to 450ms from
+  before the press; with a closed microphone it lost first syllables when
+  speech began 150-300ms before the microphone was ready. Measure the time
+  from keypress to pw-record's first sample before considering an open
+  microphone (privacy, and a Bluetooth headset drops to call-quality audio
+  while its microphone is open).
+- **Quiet microphones.** `is_silent` checks the whole recording's peak
+  against -50 dBFS. Hex uses the same threshold, but after a quiet laptop
+  microphone's dictations were discarded it also keeps a clip with a 180ms
+  run 12 dB above the clip's own noise floor (never below -66 dBFS) once
+  Silero confirms speech, and removes any DC offset before measuring. Not
+  seen here.
+- **Smaller ideas from Hex:** a formatting mode per application (by window
+  class, which `focused_terminal` already reads), typing the last dictation
+  again (`--last` only copies it), and a sound at a hold's release.
 - **Left out on purpose:**
   - OpenAI-compatible LLM endpoints: Ollama covers our use.
-  - Vocabulary as a Whisper prompt: `transcription-prompt` already exists, and
-    Parakeet has no biasing input.
+  - Vocabulary as a Whisper prompt: `transcription-prompt` already exists
+    (Parakeet biasing is item 12).
   - Typing each segment as you talk (Vocalinux's toggle mode): it splits
     sentences at pauses, and streaming at pauses already makes stop fast.
   - Spoken punctuation commands: Parakeet and the LLM handle punctuation.
   - Tray, settings GUI and history window.
+  - Hex's meeting recording, screen annotation and double-tap lock (a tap
+    already toggles).
