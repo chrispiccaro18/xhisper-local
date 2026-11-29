@@ -18,7 +18,7 @@ for effort.
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Done |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
-| 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Planned |
+| 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Done |
 | 7 | [Server memory after long dictations](#7-server-memory-after-long-dictations) | Small | Planned |
 | 8 | [Filler words without a model](#8-filler-words-without-a-model) | Small | Planned |
 | 9 | [`xhisper --cancel`](#9-xhisper---cancel) | Small | Planned |
@@ -185,6 +185,21 @@ spoken when the keys come up is not cut.
 - **Toggle stop:** Hex adds the tail to a toggle's stop press too. Here the
   stop press keeps recording until a new `xhisper.sh` run reaches
   `stop_recording`; measure that delay before adding a tail there.
+- **Shipped:** a fixed 200ms (`HOLD_TAIL_MS`). The "(transcribing...)"
+  preedit begins during the tail, so it shows about 75ms after the release
+  instead of about 120ms. The press lock stays taken until the recording
+  has stopped (a deadline in `$XDG_RUNTIME_DIR/xhisper.tail`), since the
+  lock used to free 190-225ms after the release: a press in the tail would
+  have stopped the recording instead of starting a dictation.
+  Live, three holds stopped the recorder 263-267ms after the release (the
+  tail, then pw-record's exit). Of two releases made on purpose in the
+  middle of the last word, one kept it ("soldier spy") and one didn't
+  ("soldiers."); letting go that early is more than 200ms can cover. The
+  text comes about 200ms later than before.
+  Toggle stop: a stop press stopped the recorder 147ms after its
+  `xhisper.sh` started, plus the time the desktop takes to start it, and
+  the press comes after the speech, so toggles get no tail. The log keeps
+  measuring it (`STOP: recording stopped …ms after xhisper started`).
 
 ## 7. Server memory after long dictations
 

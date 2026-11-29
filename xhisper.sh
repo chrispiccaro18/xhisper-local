@@ -297,10 +297,16 @@ PRESS_REPEATS="${XDG_RUNTIME_DIR:-/tmp}/xhisper.repeats"
 PRESS_KEYS_MAX_MS=2000  # longer is a stuck key, not the shortcut's
 PRESS_NO_KEY_STATE_HOLD=1  # seconds without key state: past the repeat delay
 PRESS_REPEAT_GAP_US=250000  # repeats come every ~30ms; none for this long: over
+# A hold records on past its release (HOLD_TAIL_MS), and a press meanwhile
+# would stop that recording instead of starting one. So hold_dictation
+# writes a deadline here at the release and removes it once the recording
+# has stopped; the press lock stays taken until then (the deadline only
+# matters if the run dies first).
+PRESS_TAIL="${XDG_RUNTIME_DIR:-/tmp}/xhisper.tail"
 
 # Runs in the background, holding the lock until the press is over
 hold_press_lock() {
-  local released last now n
+  local released last now n tail_end
   "$XHISPERTOOL" wait-keys-released "$PRESS_KEYS_MAX_MS" > /dev/null 2>&1
   case $? in
     0|3) ;;  # released, or still held after PRESS_KEYS_MAX_MS
@@ -312,7 +318,11 @@ hold_press_lock() {
     last=$(tail -n 1 "$PRESS_REPEATS" 2>/dev/null)
     [[ "$last" =~ ^[0-9]+$ ]] && (( last > released )) || last=$released
     now=$(date +%s%6N)
-    (( now - last < PRESS_REPEAT_GAP_US )) || break
+    if (( now - last >= PRESS_REPEAT_GAP_US )); then
+      tail_end=""
+      { read -r tail_end < "$PRESS_TAIL"; } 2>/dev/null
+      [[ "$tail_end" =~ ^[0-9]+$ ]] && (( now < tail_end )) || break
+    fi
     sleep 0.05
   done
   n=$(wc -l < "$PRESS_REPEATS" 2>/dev/null)
@@ -325,6 +335,7 @@ if exec {press_lock_fd}>>"$PRESS_LOCK"; then
   flock -n "$press_lock_fd"
   case $? in
     0) : > "$PRESS_REPEATS"
+       rm -f "$PRESS_TAIL"  # from a run that died in its release tail
        # The holder shares the lock; this script lets go of it right away,
        # so nothing it starts (pw-record, the IBus service) inherits it
        hold_press_lock > /dev/null 2>> "$LOGFILE" &
@@ -944,10 +955,19 @@ KEY_RELEASE_DEADLINE_US=$(( SCRIPT_START_US + KEY_RELEASE_MARGIN_US ))
 KEY_RELEASE_MAX_MS=2000  # a key down longer than this isn't the hotkey's
 KEYS_RELEASED=""
 
+# Sleep until time $1 (microseconds since the epoch, as date +%s%6N); no
+# sleep if it has passed
+sleep_until_us() {
+  local remaining=$(( $1 - $(date +%s%6N) ))
+  if (( remaining > 0 )); then
+    sleep "$(printf '%d.%06d' $(( remaining / 1000000 )) $(( remaining % 1000000 )))"
+  fi
+}
+
 wait_for_key_release() {
   [ -n "$KEYS_RELEASED" ] && return  # once per press
   KEYS_RELEASED=1
-  local out remaining
+  local out
   out=$("$XHISPERTOOL" wait-keys-released "$KEY_RELEASE_MAX_MS" 2>>"$LOGFILE")
   case $? in
     0) [ "${out#* }" != "0" ] && audit "KEYS released after ${out#* }ms (${out%% *})"
@@ -957,10 +977,7 @@ wait_for_key_release() {
   esac
   # 4: no key state (the reason is in the log); other codes: an older
   # xhispertool without wait-keys-released
-  remaining=$(( KEY_RELEASE_DEADLINE_US - $(date +%s%6N) ))
-  if (( remaining > 0 )); then
-    sleep "$(printf '%d.%06d' $(( remaining / 1000000 )) $(( remaining % 1000000 )))"
-  fi
+  sleep_until_us "$KEY_RELEASE_DEADLINE_US"
 }
 
 # Hold-to-talk: a shortcut still down HOLD_TAP_MS after the press records
@@ -971,6 +988,12 @@ wait_for_key_release() {
 # find the press lock taken and exit (see hold_press_lock).
 HOLD_TAP_MS=500
 HOLD_MAX_MS=300000  # a key down for 5 minutes is stuck: stop there
+# Keep recording this long after the release: people often let go while
+# still saying the last word. Hex replayed 10 real clips with the release
+# moved: on time or later kept the last word 10/10, 50ms early 9/10, 100ms
+# early 7/10.
+HOLD_TAIL_MS=200
+HOLD_TAIL_STOP_US=2500000  # past the tail: stop_recording gives up after 2s
 HOLD_SOUND=/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga
 
 # Whether this press is a hold. A tap's release also counts as the press's
@@ -999,22 +1022,29 @@ play_hold_sound() {
   fi
 }
 
-# The start press of a hold: record until the release, then finish the
-# dictation here. Nothing was typed, so the statuses begin after the release.
+# The start press of a hold: record until the release and HOLD_TAIL_MS
+# past it, then finish the dictation here. Nothing was typed, so the
+# statuses begin after the release.
 hold_dictation() {
-  local out
+  local out released_us
   echo "hold" > "$STATUS_MODE_FILE"
   audit "HOLD: recording until the shortcut is released"
   play_hold_sound
   out=$("$XHISPERTOOL" wait-keys-released "$HOLD_MAX_MS" 2>>"$LOGFILE")
   [ $? -eq 3 ] && audit "KEYS still held after ${HOLD_MAX_MS}ms: stopping"
+  released_us=$(date +%s%6N)
   KEYS_RELEASED=1
+  # Keeps the press lock taken until the recording stops (see PRESS_TAIL)
+  echo $(( released_us + HOLD_TAIL_MS * 1000 + HOLD_TAIL_STOP_US )) > "$PRESS_TAIL"
   # Stopped meanwhile by another run (xhisper started by hand, say), which
   # finishes the dictation
-  kill -0 "$record_pid" 2>/dev/null || exit 0
-  stop_recording
-  rm -f "$STATUS_MODE_FILE"
-  audit "HOLD released after $(( ($(date +%s%6N) - SCRIPT_START_US) / 1000 ))ms"
+  if ! kill -0 "$record_pid" 2>/dev/null; then
+    rm -f "$PRESS_TAIL"
+    exit 0
+  fi
+  audit "HOLD released after $(( (released_us - SCRIPT_START_US) / 1000 ))ms"
+  # Show the status during the tail: the focus is back ~30ms after the
+  # release, well within it
   STATUS_MODE="type"
   if use_ime && ime_client begin --log-file "$LOGFILE" \
        --focus-wait-until "$(ime_focus_deadline)" -- "(transcribing...)"; then
@@ -1022,6 +1052,10 @@ hold_dictation() {
     IME_STATUS="(transcribing...)"
     audit "PREEDIT [(transcribing...)]"
   fi
+  sleep_until_us $(( released_us + HOLD_TAIL_MS * 1000 ))
+  stop_recording
+  rm -f "$PRESS_TAIL" "$STATUS_MODE_FILE"
+  audit "HOLD stopped recording $(( ($(date +%s%6N) - released_us) / 1000 ))ms after the release"
   RECORDING_STATUS_TYPED=""
   finish_dictation
 }
@@ -1226,6 +1260,8 @@ finish_dictation() {
 # Find recording process, if so then stop it
 if pgrep -f "$PROCESS_PATTERN" > /dev/null; then
   stop_recording
+  # The stop press records on until here: a tail of its own (cf. HOLD_TAIL_MS)
+  audit "STOP: recording stopped $(( ($(date +%s%6N) - SCRIPT_START_US) / 1000 ))ms after xhisper started"
 
   # How the start press showed "(recording...)". No file: the start press is
   # still deciding (a very quick second press), so nothing was typed yet;
