@@ -125,6 +125,38 @@ def _quantization_label(quantization) -> str:
     return quantization or "full precision"
 
 
+# Memory after a model run. onnxruntime's CPU memory arena grows to the
+# largest input it has seen and keeps it: the server went from 1349MB after
+# load and warm-up to 1859MB after a 67s dictation and 2049MB after a second
+# one, and short ones never brought it back. Without the arena, freed
+# buffers go back to glibc, and malloc_trim hands them back to the system:
+# 726-747MB throughout, for 3-5% more time over the same seven recordings
+# (within the run-to-run noise).
+def _session_options():
+    import onnxruntime
+
+    options = onnxruntime.SessionOptions()
+    options.enable_cpu_mem_arena = False
+    return options
+
+
+def _release_memory():
+    """Return freed heap memory to the system (glibc only; else a no-op)."""
+    global _malloc_trim
+    if _malloc_trim is None:
+        try:
+            import ctypes
+
+            _malloc_trim = ctypes.CDLL("libc.so.6").malloc_trim
+        except (OSError, AttributeError):  # not glibc (musl has no malloc_trim)
+            _malloc_trim = False
+    if _malloc_trim:
+        _malloc_trim(0)
+
+
+_malloc_trim = None
+
+
 def _wav_duration_s(audio_path: str):
     """Duration of a wav file in seconds, or None if unreadable."""
     try:
@@ -220,7 +252,12 @@ class ParakeetEngine:
 
     def _load(self, model_name: str, providers, quantization):
         """The loaded model and the quantization it was loaded with."""
-        load = self._onnx_asr.load_model
+        def load(model_name, path, quantization, providers):
+            return self._onnx_asr.load_model(
+                model_name, path, quantization=quantization, providers=providers,
+                sess_options=_session_options(),
+            )
+
         try:
             model = load(model_name, _PARAKEET_MODEL_DIR, quantization=quantization, providers=providers)
             return model, quantization
@@ -250,6 +287,7 @@ class ParakeetEngine:
         seconds = _PARAKEET_VAD_THRESHOLD_S - 1
         noise = np.random.default_rng(0).standard_normal(int(16000 * seconds)) * 0.05
         self._model.recognize(noise.astype(np.float32), sample_rate=16000)
+        _release_memory()
 
     def _silero(self):
         if self._vad is None:
@@ -274,23 +312,32 @@ class ParakeetEngine:
     def transcribe(self, audio_path: str) -> str:
         duration = _wav_duration_s(audio_path)
         with self.lock:
-            if duration is not None and duration > _PARAKEET_VAD_THRESHOLD_S:
-                return self._segmented(audio_path)
-            return self._model.recognize(audio_path).strip()
+            try:
+                if duration is not None and duration > _PARAKEET_VAD_THRESHOLD_S:
+                    return self._segmented(audio_path)
+                return self._model.recognize(audio_path).strip()
+            finally:
+                _release_memory()
 
     def transcribe_samples(self, samples) -> str:
         """Like transcribe(), for 16kHz mono float32 samples."""
         with self.lock:
-            if len(samples) / 16000 > _PARAKEET_VAD_THRESHOLD_S:
-                return self._segmented(samples, sample_rate=16000)
-            return self._model.recognize(samples, sample_rate=16000).strip()
+            try:
+                if len(samples) / 16000 > _PARAKEET_VAD_THRESHOLD_S:
+                    return self._segmented(samples, sample_rate=16000)
+                return self._model.recognize(samples, sample_rate=16000).strip()
+            finally:
+                _release_memory()
 
     def transcribe_tokens(self, samples):
         """Tokens and their start times (s) for 16kHz mono float32 samples."""
         with self.lock:
-            if self._ts_model is None:
-                self._ts_model = self._model.with_timestamps()
-            result = self._ts_model.recognize(samples, sample_rate=16000)
+            try:
+                if self._ts_model is None:
+                    self._ts_model = self._model.with_timestamps()
+                result = self._ts_model.recognize(samples, sample_rate=16000)
+            finally:
+                _release_memory()
         return list(result.tokens), list(result.timestamps)
 
     def vad_session(self):

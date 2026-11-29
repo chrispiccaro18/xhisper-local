@@ -22,7 +22,7 @@ for effort.
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
 | 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Done |
 | 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Done |
-| 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Planned |
+| 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Done |
 | 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Planned |
 | 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Planned |
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Planned |
@@ -253,6 +253,18 @@ exits.
 - **Why:** Hex found its runtime holding 1195MB after a 45s input against
   792MB loaded, and now drops that scratch after every run (802MB after the
   next run).
+- **Measured (2026-11-29, int8, CPU):** it did stay high. An isolated server
+  given seven of the sample dictations (6, 40, 67, 6, 14, 67 and 6s) went
+  from 1349MB after load and warm-up to 1859MB after the first 67s one and
+  2049MB after the second; short ones never brought it down.
+- **Shipped:** both changes: the Parakeet sessions load with
+  `enable_cpu_mem_arena` off, and the engine calls glibc's `malloc_trim`
+  after every model run (either alone kept 1090-1110MB or 1400-1600MB).
+  The same server stayed at 731-749MB throughout, peaking at 1229MB during
+  a 67s dictation, with identical text on all five samples and 3-5% more
+  time over three rounds (within the run-to-run noise). Live, after a
+  60.8s streamed dictation (4 passes, 2 cuts) and a 5.7s hold, the server
+  held 786MB (peak 1210MB).
 
 ## 9. Filler words without a model
 
