@@ -148,6 +148,17 @@ wrong window or gets eaten is not lost.
 
 ## Later / not planned
 
+- **Coughs and throat clears.** Item 4's VAD check stops clicks and room
+  tone, but live holds with a throat clear, a cough or background noise
+  still typed "Mm-mm-mm.", "Uh mm mm mm." and "Ha sign.": the VAD scored
+  them as speech (0.5 or more). Two ideas:
+  - Treat a transcription made only of fillers (uh, um, mm, hmm, ah...) as
+    no speech. That catches two of those three, with streaming off and the
+    whisper engine too; the cost is that "Hmm." alone can't be dictated.
+  - Measure real coughs and throat clears against short, soft and
+    whispered words from the same mic, to see whether a higher VAD
+    threshold separates them (speech scored 0.996+ even for one word).
+    Logging the VAD peak of every streamed dictation would help there.
 - **Experiment: Intel iGPU through OpenVINO.** onnxruntime's OpenVINO backend
   could run Parakeet on an Intel iGPU (Iris Xe). Unknown payoff; try it after
   int8, which may make CPU fast enough.
