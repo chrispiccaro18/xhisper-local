@@ -11,7 +11,7 @@ benchmark decides a default.
 | 2 | [Clipboard handling for non-ASCII typing](#2-clipboard-handling-for-non-ascii-typing) | Small | Done |
 | 3 | [Hold-to-talk with tap-to-toggle](#3-hold-to-talk-with-tap-to-toggle) | Medium | Done |
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
-| 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Not started |
+| 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
 
 ## 1. Parakeet at int8
 
@@ -145,6 +145,12 @@ wrong window or gets eaten is not lost.
 
 - **Now:** the text is in `/tmp/xhisper.log`, but digging it out is awkward.
 - **Why:** both projects keep a dictation history.
+- **Shipped:** `insert_text` saves the final text (as dictated) to
+  `$XDG_RUNTIME_DIR/xhisper-clipboard/last` before inserting it, so a failed
+  insert is kept too; `xhisper --last` copies it and prints it. It exits
+  before the press lock, so a `--last` shortcut never counts as a press of
+  the dictation shortcut, even mid-hold. The clipboard setup moved ahead of
+  the press lock for that.
 
 ## Later / not planned
 

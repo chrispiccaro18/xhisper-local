@@ -117,6 +117,7 @@ Key settings:
 xhisper                  # Toggle recording (auto mode)
 xhisper --local          # Run from build dir
 xhisper --log            # Show log
+xhisper --last           # Copy the latest dictation's text to the clipboard (and print it)
 xhisper --mode=command   # Force command mode
 xhisper --mode=email     # Force email mode
 xhisper --mode=standard  # Force standard text mode

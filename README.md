@@ -170,6 +170,13 @@ xhisper --log
 
 Every transcription is tagged with its engine (`Transcription [parakeet]` / `[whisper]`), and skips/failures are logged too.
 
+**Get the last dictation back:**
+```sh
+xhisper --last
+```
+
+Copies the latest dictation's text to the clipboard and prints it, for one that went to the wrong window or didn't arrive. It's the text as dictated, before `type-ascii-punctuation`. Bind it to a second shortcut if you like: it never counts as a press of the dictation shortcut. The text is kept in your per-user runtime directory (`$XDG_RUNTIME_DIR`, cleared when you log out), and a `(no speech detected)` doesn't replace it.
+
 **Non-QWERTY layouts:**
 
 For non-QWERTY layouts (e.g. Dvorak, International), set up an input switch key to QWERTY (e.g. rightalt). Then bind to:

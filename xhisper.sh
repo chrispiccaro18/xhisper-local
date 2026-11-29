@@ -88,6 +88,7 @@ SCRIPT_START_US=$(date +%s%6N)
 
 # Parse command-line arguments
 LOCAL_MODE=0
+LAST_MODE=0
 WRAP_KEY=""
 POST_PROCESS_MODE=""  # Empty = use config/default
 for arg in "$@"; do
@@ -103,6 +104,9 @@ for arg in "$@"; do
       fi
       exit 0
       ;;
+    --last)
+      LAST_MODE=1
+      ;;
     --mode=*)
       POST_PROCESS_MODE="${arg#--mode=}"
       ;;
@@ -115,7 +119,7 @@ for arg in "$@"; do
       ;;
     *)
       echo "Error: Unknown option '$arg'" >&2
-      echo "Usage: xhisper [--local] [--log] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
+      echo "Usage: xhisper [--local] [--log] [--last] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
       exit 1
       ;;
   esac
@@ -227,6 +231,60 @@ fi
 
 # Command-line mode overrides config
 [ -n "$POST_PROCESS_MODE" ] && post_process_mode="$POST_PROCESS_MODE"
+
+# Detect clipboard tool. clip_copy sets the clipboard to its input,
+# clip_types lists what it holds (empty if nothing), clip_read prints it as
+# one type, clip_write sets it from a file. Functions for both tools: X11's
+# copy was once a function called as "$CLIP_COPY", an unset variable, so on
+# X11 every paste pasted whatever the clipboard already held. The setters
+# leave a process behind that serves the clipboard; it gets no stdout or
+# stderr, which a caller may read to EOF.
+if command -v wl-copy &> /dev/null; then
+    clip_copy() { wl-copy > /dev/null 2>&1; }
+    clip_types() { timeout 1 wl-paste --list-types 2>/dev/null; }
+    clip_read() { timeout 1 wl-paste --no-newline --type "$1" 2>/dev/null; }
+    clip_write() { wl-copy --type "$1" < "$2" > /dev/null 2>&1; }
+    clip_clear() { wl-copy --clear > /dev/null 2>&1; }
+elif command -v xclip &> /dev/null; then
+    clip_copy() { xclip -selection clipboard > /dev/null 2>&1; }
+    clip_types() { timeout 1 xclip -selection clipboard -o -t TARGETS 2>/dev/null; }
+    clip_read() { timeout 1 xclip -selection clipboard -o -t "$1" 2>/dev/null; }
+    clip_write() { xclip -selection clipboard -t "$1" -i "$2" > /dev/null 2>&1; }
+    clip_clear() { xclip -selection clipboard -i /dev/null > /dev/null 2>&1; }
+else
+    echo "Error: No clipboard tool found. Install wl-clipboard or xclip." >&2
+    exit 1
+fi
+
+# A private directory for the clipboard. The saved clipboard waiting to be
+# restored: data (the content), type (the type to restore it as: "-" for
+# an empty clipboard, empty if it can't be restored) and owner (the restore
+# that will put it back, and when it was taken). A paste during another
+# dictation's restore delay takes over that restore instead of saving the
+# clipboard again, which by then holds the previous dictation. And last:
+# the latest dictation's text, for xhisper --last.
+CLIP_DIR="${XDG_RUNTIME_DIR:-/tmp}/xhisper-clipboard"
+CLIP_PENDING_MAX_S=5  # an owner older than this is left over from a crash
+
+clip_dir_ok() {
+  mkdir -p -m 700 "$CLIP_DIR" 2>/dev/null
+  [ -d "$CLIP_DIR" ] && [ ! -L "$CLIP_DIR" ] && [ -O "$CLIP_DIR" ]
+}
+
+# xhisper --last: copy the latest dictation's text to the clipboard and
+# print it, to recover one that went to the wrong window or got lost. It
+# returns here, before the press lock, so it never counts as a press of the
+# dictation shortcut, and it starts nothing.
+if [ "$LAST_MODE" -eq 1 ]; then
+  if clip_dir_ok && [ -f "$CLIP_DIR/last" ]; then
+    clip_copy < "$CLIP_DIR/last"
+    cat "$CLIP_DIR/last"
+    echo
+    exit 0
+  fi
+  echo "No dictation yet since you logged in" >&2
+  exit 1
+fi
 
 # A held shortcut repeats: after the key repeat delay (~500ms) the desktop
 # runs xhisper again at the repeat rate, ~30 times a second, and each run
@@ -362,30 +420,6 @@ if [ "$insert_method" = "ibus" ]; then
   fi
 fi
 
-# Detect clipboard tool. clip_copy sets the clipboard to its input,
-# clip_types lists what it holds (empty if nothing), clip_read prints it as
-# one type, clip_write sets it from a file. Functions for both tools: X11's
-# copy was once a function called as "$CLIP_COPY", an unset variable, so on
-# X11 every paste pasted whatever the clipboard already held. The setters
-# leave a process behind that serves the clipboard; it gets no stdout or
-# stderr, which a caller may read to EOF.
-if command -v wl-copy &> /dev/null; then
-    clip_copy() { wl-copy > /dev/null 2>&1; }
-    clip_types() { timeout 1 wl-paste --list-types 2>/dev/null; }
-    clip_read() { timeout 1 wl-paste --no-newline --type "$1" 2>/dev/null; }
-    clip_write() { wl-copy --type "$1" < "$2" > /dev/null 2>&1; }
-    clip_clear() { wl-copy --clear > /dev/null 2>&1; }
-elif command -v xclip &> /dev/null; then
-    clip_copy() { xclip -selection clipboard > /dev/null 2>&1; }
-    clip_types() { timeout 1 xclip -selection clipboard -o -t TARGETS 2>/dev/null; }
-    clip_read() { timeout 1 xclip -selection clipboard -o -t "$1" 2>/dev/null; }
-    clip_write() { xclip -selection clipboard -t "$1" -i "$2" > /dev/null 2>&1; }
-    clip_clear() { xclip -selection clipboard -i /dev/null > /dev/null 2>&1; }
-else
-    echo "Error: No clipboard tool found. Install wl-clipboard or xclip." >&2
-    exit 1
-fi
-
 press_wrap_key() {
   if [ -n "$WRAP_KEY" ]; then
     "$XHISPERTOOL" "$WRAP_KEY"
@@ -493,20 +527,6 @@ focused_terminal() {
       return 0 ;;
   esac
   return 1
-}
-
-# The saved clipboard waiting to be restored, in a private directory: data
-# (the content), type (the type to restore it as: "-" for an empty
-# clipboard, empty if it can't be restored) and owner (the restore that will
-# put it back, and when it was taken). A paste during another dictation's
-# restore delay takes over that restore instead of saving the clipboard
-# again, which by then holds the previous dictation.
-CLIP_DIR="${XDG_RUNTIME_DIR:-/tmp}/xhisper-clipboard"
-CLIP_PENDING_MAX_S=5  # an owner older than this is left over from a crash
-
-clip_dir_ok() {
-  mkdir -p -m 700 "$CLIP_DIR" 2>/dev/null
-  [ -d "$CLIP_DIR" ] && [ ! -L "$CLIP_DIR" ] && [ -O "$CLIP_DIR" ]
 }
 
 # Save the clipboard before a paste overwrites it, as the first type it can
@@ -1076,6 +1096,8 @@ ime_status() {
 # would delete the end of the dictation.
 insert_text() {
   local text="$1"
+  # Kept for xhisper --last before inserting: also when the insert fails
+  clip_dir_ok && printf '%s' "$text" > "$CLIP_DIR/last"
   if use_ime && [ "$STATUS_MODE" = "ime" ]; then
     local -a fit=()
     [ "$smart_insert" = "off" ] && fit=(--no-fit)
