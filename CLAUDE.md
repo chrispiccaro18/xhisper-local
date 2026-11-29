@@ -120,6 +120,7 @@ xhisper                  # Toggle recording (auto mode)
 xhisper --local          # Run from build dir
 xhisper --log            # Show log
 xhisper --last           # Copy the latest dictation's text to the clipboard (and print it)
+xhisper --last-recording # Print the path of the latest dictation's audio
 xhisper --mode=command   # Force command mode
 xhisper --mode=email     # Force email mode
 xhisper --mode=standard  # Force standard text mode
@@ -139,6 +140,7 @@ xhisper --rightalt       # Use right alt as input switch (non-QWERTY layouts)
 - Requires CUDA toolkit for GPU acceleration
 - Models cached in `~/.cache/xhisper/parakeet/` (Parakeet — local dir, not the HF blob cache, to avoid ONNX external-data path errors; full-precision and int8 files sit side by side, onnx-asr picks them by exact name), `~/.cache/huggingface/hub/` (Whisper) and `~/.ollama/models/` (Ollama)
 - Log: `/tmp/xhisper.log`
+- Latest recording: `$XDG_RUNTIME_DIR/xhisper-clipboard/last.wav` (`keep_recording` moves it there once transcribed, or at a silent exit; only the file `finish_dictation` opened at the stop, so a dictation started meanwhile keeps its own)
 - Daemon log: `/tmp/xhispertoold.log`
 
 ## Testing

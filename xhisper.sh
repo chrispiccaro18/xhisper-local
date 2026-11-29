@@ -89,6 +89,7 @@ SCRIPT_START_US=$(date +%s%6N)
 # Parse command-line arguments
 LOCAL_MODE=0
 LAST_MODE=0
+LAST_RECORDING_MODE=0
 WRAP_KEY=""
 POST_PROCESS_MODE=""  # Empty = use config/default
 for arg in "$@"; do
@@ -107,6 +108,9 @@ for arg in "$@"; do
     --last)
       LAST_MODE=1
       ;;
+    --last-recording)
+      LAST_RECORDING_MODE=1
+      ;;
     --mode=*)
       POST_PROCESS_MODE="${arg#--mode=}"
       ;;
@@ -119,7 +123,7 @@ for arg in "$@"; do
       ;;
     *)
       echo "Error: Unknown option '$arg'" >&2
-      echo "Usage: xhisper [--local] [--log] [--last] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
+      echo "Usage: xhisper [--local] [--log] [--last] [--last-recording] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
       exit 1
       ;;
   esac
@@ -262,8 +266,10 @@ fi
 # that will put it back, and when it was taken). A paste during another
 # dictation's restore delay takes over that restore instead of saving the
 # clipboard again, which by then holds the previous dictation. And last:
-# the latest dictation's text, for xhisper --last.
+# the latest dictation's text, for xhisper --last, and last.wav: its audio
+# (see keep_recording), for xhisper --last-recording.
 CLIP_DIR="${XDG_RUNTIME_DIR:-/tmp}/xhisper-clipboard"
+LAST_RECORDING="$CLIP_DIR/last.wav"
 CLIP_PENDING_MAX_S=5  # an owner older than this is left over from a crash
 
 clip_dir_ok() {
@@ -283,6 +289,18 @@ if [ "$LAST_MODE" -eq 1 ]; then
     exit 0
   fi
   echo "No dictation yet since you logged in" >&2
+  exit 1
+fi
+
+# xhisper --last-recording: print where the latest dictation's audio is
+# kept, to listen to it or transcribe it again. Like --last, before the
+# press lock.
+if [ "$LAST_RECORDING_MODE" -eq 1 ]; then
+  if clip_dir_ok && [ -f "$LAST_RECORDING" ]; then
+    echo "$LAST_RECORDING"
+    exit 0
+  fi
+  echo "No recording yet since you logged in" >&2
   exit 1
 fi
 
@@ -1150,10 +1168,33 @@ insert_text() {
   type_text "$text"
 }
 
+# Keep the finished recording as the latest one, once nothing reads it any
+# more: so a dictation that came out wrong can be checked against its audio
+# (xhisper --last-recording). Only the latest is kept, in the private
+# runtime directory, not in /tmp. Only this dictation's file: a dictation
+# started meanwhile records a new one at the same path. finish_dictation
+# opens it at the stop (recording_fd), so its inode can't be reused while
+# it is compared.
+recording_fd=""
+keep_recording() {
+  [ -n "$recording_fd" ] || return 0
+  if [ "$RECORDING" -ef "/dev/fd/$recording_fd" ]; then
+    if clip_dir_ok && mv -f "$RECORDING" "$LAST_RECORDING" 2>/dev/null; then
+      chmod 600 "$LAST_RECORDING" 2>/dev/null
+    else
+      rm -f "$RECORDING"
+    fi
+  fi
+  exec {recording_fd}<&-
+  recording_fd=""
+}
+
 # Transcribe the stopped recording and insert the text. STATUS_MODE says how
 # statuses are shown (ime: preedit, type: typed); RECORDING_STATUS_TYPED
 # whether a typed "(recording...)" is at the cursor, to delete first.
 finish_dictation() {
+  recording_fd=""
+  [ -f "$RECORDING" ] && { exec {recording_fd}< "$RECORDING"; } 2>/dev/null
   # Check if recording is silent
   if is_silent "$RECORDING"; then
     if [ "$STATUS_MODE" = "ime" ]; then
@@ -1167,7 +1208,7 @@ finish_dictation() {
       sleep 0.6
       delete_n_chars 19 # "(no sound detected)"
     fi
-    rm -f "$RECORDING"
+    keep_recording
     exit 0
   fi
 
@@ -1198,6 +1239,7 @@ finish_dictation() {
   fi
   TRANSCRIPTION=$(< "$TRANSCRIPTION_FILE")
   rm -f "$TRANSCRIPTION_FILE"
+  keep_recording  # transcribed: the rest needs only the text
 
   # ASR mishear fixups (see apply_corrections) — applied before mode
   # detection and cleanup, so everything downstream sees corrected text
@@ -1225,7 +1267,6 @@ finish_dictation() {
       sleep "$shown_for"
       delete_n_chars "${#message}"
     fi
-    rm -f "$RECORDING"
     exit "$exit_code"
   fi
 
@@ -1251,8 +1292,6 @@ finish_dictation() {
     [ -n "$FORMATTED" ] && FINAL_TEXT="$FORMATTED"
   fi
   insert_text "$FINAL_TEXT"
-
-  rm -f "$RECORDING"
 }
 
 # Main

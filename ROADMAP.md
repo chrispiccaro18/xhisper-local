@@ -21,7 +21,7 @@ for effort.
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
 | 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Done |
-| 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Planned |
+| 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Done |
 | 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Planned |
 | 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Planned |
 | 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Planned |
@@ -223,6 +223,14 @@ against what was recorded.
   `/tmp`, where the recording sits while it records. About 1.9MB a minute.
 - **Why:** Voquill keeps its 20 newest recordings, and failed ones, with a
   re-transcribe action.
+- **Shipped:** `keep_recording` moves the recording to
+  `$XDG_RUNTIME_DIR/xhisper-clipboard/last.wav` (mode 600) once it is
+  transcribed, or at the silent exit, and `xhisper --last-recording` prints
+  its path (`pw-play "$(xhisper --last-recording)"` plays it). It moves only
+  the file this dictation opened at its stop: a dictation started meanwhile
+  records a new file at the same path, which the old `rm -f` at the end of
+  the run could delete. Live: a hold's recording played back as dictated,
+  and a tap with no speech (VAD peak 0.06) replaced it with its 1.4s.
 
 ## 8. Server memory after long dictations
 
@@ -372,8 +380,8 @@ Steer Parakeet toward names and terms it mishears.
 - **Cold-start dictation that came out wrong.** On 2026-11-29 the first
   hold of the morning (the server loading during the recording, ready 2.7s
   after the release) typed "Ticking." for "Tinker Tailor Soldier Spy" (4.0s
-  of audio); later warm holds were right. The recording was deleted
-  (item 7 would keep it).
+  of audio); later warm holds were right. The recording was deleted; item 7
+  now keeps the latest one, so the next such dictation can be checked.
   - Ruled out: a freshly started server's first transcription matched a
     warm one (3 of 3), and a recreated cold-start load (server load and
     warm-up, Ollama loading the cleanup model, key-repeat launches) left
