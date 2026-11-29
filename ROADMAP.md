@@ -6,10 +6,12 @@ for effort.
 - Items 1-5 come from [Voquill](https://github.com/voquill/voquill)
   (commit 2a38947) and [Vocalinux](https://github.com/VocaHQ/vocalinux)
   (commit 6cf174e). Item 1 ran first because its benchmark decided a default.
-- Items 6-12 come from [Hex](https://github.com/anomalyco/hex) (commit
+- Items 6 and 8-13 come from [Hex](https://github.com/anomalyco/hex) (commit
   3392a4b), a Rust dictation app for macOS, Windows and Linux that also
-  defaults to Parakeet. Item 7 starts with a measurement that decides whether
+  defaults to Parakeet. Item 8 starts with a measurement that decides whether
   it is needed.
+- Item 7 came out of a cold-start dictation that typed the wrong text (see
+  Later / not planned), and runs next.
 
 | # | Item | Effort | Status |
 |---|------|--------|--------|
@@ -19,12 +21,13 @@ for effort.
 | 4 | [VAD-based no-speech check](#4-vad-based-no-speech-check) | Small | Done |
 | 5 | [`xhisper --last`](#5-xhisper---last) | Tiny | Done |
 | 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Done |
-| 7 | [Server memory after long dictations](#7-server-memory-after-long-dictations) | Small | Planned |
-| 8 | [Filler words without a model](#8-filler-words-without-a-model) | Small | Planned |
-| 9 | [`xhisper --cancel`](#9-xhisper---cancel) | Small | Planned |
-| 10 | [Mute or pause media while dictating](#10-mute-or-pause-media-while-dictating) | Small-medium | Planned |
-| 11 | [Streamed text as preedit](#11-streamed-text-as-preedit) | Medium | Planned |
-| 12 | [Vocabulary biasing for Parakeet](#12-vocabulary-biasing-for-parakeet) | Large | Planned |
+| 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Planned |
+| 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Planned |
+| 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Planned |
+| 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Planned |
+| 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Planned |
+| 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
+| 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
 
 ## 1. Parakeet at int8
 
@@ -201,7 +204,27 @@ spoken when the keys come up is not cut.
   the press comes after the speech, so toggles get no tail. The log keeps
   measuring it (`STOP: recording stopped …ms after xhisper started`).
 
-## 7. Server memory after long dictations
+## 7. Keep the last recording
+
+Keep the audio of the latest dictation, so a wrong result can be checked
+against what was recorded.
+
+- **Now:** `finish_dictation` deletes `/tmp/xhisper.wav` after every
+  dictation, including the silent and no-speech exits. On 2026-11-29 a
+  cold-start hold typed "Ticking." for "Tinker Tailor Soldier Spy", and
+  without the audio there was no telling whether the recording or the
+  transcription went wrong.
+- **Change:** move the recording to `$XDG_RUNTIME_DIR/xhisper-clipboard/last.wav`
+  instead of deleting it, replacing the previous one (beside `last`, the
+  text kept for `xhisper --last`), and give a way to reach it, such as an
+  option that prints its path.
+- **Privacy:** only the latest is kept, in the private runtime directory
+  (owner-only, RAM-backed, gone at reboot), which is more private than
+  `/tmp`, where the recording sits while it records. About 1.9MB a minute.
+- **Why:** Voquill keeps its 20 newest recordings, and failed ones, with a
+  re-transcribe action.
+
+## 8. Server memory after long dictations
 
 The transcription server may hold the memory of its largest input until it
 exits.
@@ -223,7 +246,7 @@ exits.
   792MB loaded, and now drops that scratch after every run (802MB after the
   next run).
 
-## 8. Filler words without a model
+## 9. Filler words without a model
 
 Remove "um" and "uh" when no LLM pass runs.
 
@@ -245,7 +268,7 @@ Remove "um" and "uh" when no LLM pass runs.
   means "Hmm." alone can't be dictated.
 - **Why:** Hex ships it (Labs › Remove filler words), with no model.
 
-## 9. `xhisper --cancel`
+## 10. `xhisper --cancel`
 
 Discard a recording without transcribing it.
 
@@ -261,7 +284,7 @@ Discard a recording without transcribing it.
 - **Why:** Hex cancels a tap-mode recording with Escape, or with
   `hex dictation cancel` from a desktop keybinding.
 
-## 10. Mute or pause media while dictating
+## 11. Mute or pause media while dictating
 
 Keep music and video out of the recording.
 
@@ -280,7 +303,7 @@ Keep music and video out of the recording.
 - **Why:** Hex does both (`wpctl` or `pactl`, MPRIS over D-Bus) and restores
   only what it changed.
 
-## 11. Streamed text as preedit
+## 12. Streamed text as preedit
 
 Show the words transcribed so far while recording, instead of
 "(recording...)".
@@ -305,7 +328,7 @@ Show the words transcribed so far while recording, instead of
   wlroots compositors, unverified on a real one; the IBus half is already
   proven here on GNOME.
 
-## 12. Vocabulary biasing for Parakeet
+## 13. Vocabulary biasing for Parakeet
 
 Steer Parakeet toward names and terms it mishears.
 
@@ -338,7 +361,7 @@ Steer Parakeet toward names and terms it mishears.
   - Treat a transcription made only of fillers (uh, um, mm, hmm, ah...) as
     no speech. That catches two of those three, with streaming off and the
     whisper engine too; the cost is that "Hmm." alone can't be dictated.
-    Item 8 does this for its filler list.
+    Item 9 does this for its filler list.
   - Measure real coughs and throat clears against short, soft and
     whispered words from the same mic, to see whether a higher VAD
     threshold separates them (speech scored 0.996+ even for one word).
@@ -346,6 +369,28 @@ Steer Parakeet toward names and terms it mishears.
   - Require a minimum run of speech instead of one hop over the threshold.
     Hex asks for at least 160ms of detected speech, at a threshold of 0.4
     (0.5 missed a whisper at -43 dBFS). It hasn't measured coughs either.
+- **Cold-start dictation that came out wrong.** On 2026-11-29 the first
+  hold of the morning (the server loading during the recording, ready 2.7s
+  after the release) typed "Ticking." for "Tinker Tailor Soldier Spy" (4.0s
+  of audio); later warm holds were right. The recording was deleted
+  (item 7 would keep it).
+  - Ruled out: a freshly started server's first transcription matched a
+    warm one (3 of 3), and a recreated cold-start load (server load and
+    warm-up, Ollama loading the cleanup model, key-repeat launches) left
+    the recordings intact on both microphones.
+  - Found: the laptop's built-in microphone (HDA "Internal Microphone", the
+    default when undocked) records about 0.5-0.6s stuck at full scale after
+    20s or more of idle (not after 1-6s), then settles over about 1s, so
+    whatever is said in that first half second is lost. Likely the codec
+    powering down (`snd_hda_intel` `power_save=1`). That alone would cost
+    the first word, not turn the phrase into one word.
+  - Ideas: test `power_save=0`; trim a stuck start before transcribing; from
+    the other apps, don't load or warm up the model during a recording (Hex
+    and Vocalinux load before the shortcut works, Voquill after the stop;
+    ours warms up on 24s of noise on all cores, about 4.5s), cap
+    onnxruntime threads (Vocalinux: Parakeet 4, VAD 1), reload after a
+    resume (Vocalinux), and re-transcribe when the text ends well before
+    the detected speech (Hex).
 - **Experiment: Intel iGPU through OpenVINO.** onnxruntime's OpenVINO backend
   could run Parakeet on an Intel iGPU (Iris Xe). Unknown payoff; try it after
   int8, which may make CPU fast enough. Hex's Vulkan backend ran a 35s clip
@@ -371,7 +416,7 @@ Steer Parakeet toward names and terms it mishears.
 - **Left out on purpose:**
   - OpenAI-compatible LLM endpoints: Ollama covers our use.
   - Vocabulary as a Whisper prompt: `transcription-prompt` already exists
-    (Parakeet biasing is item 12).
+    (Parakeet biasing is item 13).
   - Typing each segment as you talk (Vocalinux's toggle mode): it splits
     sentences at pauses, and streaming at pauses already makes stop fast.
   - Spoken punctuation commands: Parakeet and the LLM handle punctuation.
