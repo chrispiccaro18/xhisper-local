@@ -12,6 +12,10 @@ for effort.
   it is needed.
 - Item 7 came out of a cold-start dictation that typed the wrong text (see
   Later / not planned), and runs next.
+- Item 14 comes from [pi-voice](https://github.com/earendil-works/pi-voice)
+  (commit 970ef02), Earendil's dictation extension for the Pi coding agent
+  (TypeScript, on transcribe.cpp). It types only into Pi's own editor, so
+  its other ideas went into Later / not planned as data points.
 
 | # | Item | Effort | Status |
 |---|------|--------|--------|
@@ -28,6 +32,7 @@ for effort.
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Done |
 | 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
 | 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
+| 14 | [Time from press to first audio](#14-time-from-press-to-first-audio) | Tiny | Planned |
 
 ## 1. Parakeet at int8
 
@@ -423,6 +428,29 @@ Steer Parakeet toward names and terms it mishears.
   cover in every misheard form; measure on dictations with known terms,
   with and without the boost.
 
+## 14. Time from press to first audio
+
+Log how long the microphone takes to deliver audio after the press.
+
+- **Now:** the log gives the stop's time after xhisper started (`STOP:
+  recording stopped Nms after xhisper started`), but not when pw-record's
+  first samples arrived. Two Later entries need that number: "First words
+  on a cold microphone" says to measure it before an always-open microphone
+  is considered, and the cold-start entry found the built-in microphone
+  stuck at full scale for its first 0.5-0.6s after idle.
+- **Change:** after starting pw-record, a background check polls the
+  recording (every 5ms, up to 2s) and logs `REC first audio Nms after
+  xhisper started` once it holds samples past the WAV header. The line
+  names the default source (`wpctl inspect @DEFAULT_AUDIO_SOURCE@` or
+  `pactl get-default-source`), so the times can be split by microphone. It
+  never delays the recording, the status or the stop.
+- **Limit:** xhisper starts only once the desktop has launched it, so the
+  time from the physical key press to `SCRIPT_START_US` isn't counted.
+  Measure that once (the key event's timestamp from `evtest` against the
+  script's start), not on every dictation.
+- **Why:** pi-voice logs "microphone opened in N ms, N ms after the key
+  press" on every dictation.
+
 ## Later / not planned
 
 - **Coughs and throat clears.** Item 4's VAD check stops clicks and room
@@ -440,6 +468,8 @@ Steer Parakeet toward names and terms it mishears.
   - Require a minimum run of speech instead of one hop over the threshold.
     Hex asks for at least 160ms of detected speech, at a threshold of 0.4
     (0.5 missed a whisper at -43 dBFS). It hasn't measured coughs either.
+    pi-voice (Handy's smoothed VAD) asks for 60ms, two 32ms frames, at
+    0.3: looser than ours, so no help here.
 - **Cold-start dictation that came out wrong.** On 2026-11-29 the first
   hold of the morning (the server loading during the recording, ready 2.7s
   after the release) typed "Ticking." for "Tinker Tailor Soldier Spy" (4.0s
@@ -462,19 +492,48 @@ Steer Parakeet toward names and terms it mishears.
     onnxruntime threads (Vocalinux: Parakeet 4, VAD 1), reload after a
     resume (Vocalinux), and re-transcribe when the text ends well before
     the detected speech (Hex).
+  - From pi-voice, which does load during the recording: it opens the
+    microphone first, keeps what it records meanwhile, and loads the model
+    only once recording has started, since loading blocks and would hold
+    up the start. It runs no warm-up pass, and unloads the model as soon as
+    nothing is queued. It also transcribes only the frames its Silero gate
+    keeps (0.3, with 450ms kept before and after each run of speech),
+    which would drop a stuck start if Silero scores it as non-speech
+    (untested).
 - **Experiment: Intel iGPU through OpenVINO.** onnxruntime's OpenVINO backend
   could run Parakeet on an Intel iGPU (Iris Xe). Unknown payoff; try it after
   int8, which may make CPU fast enough. Hex's Vulkan backend ran a 35s clip
   at about 0.4x real time on a UHD 620 and an Iris Plus 655, far slower than
   int8 on the CPU here (0.072); it times the iGPU against the CPU once and
   keeps the faster. Iris Xe is faster than those two.
+- **Experiment: a streaming Parakeet through transcribe.cpp.** pi-voice's
+  English default is Parakeet Unified EN 0.6B (GGUF at Q8_0, 731MB), which
+  streams natively: audio is fed as it is recorded, so little is left at
+  the stop. pi-voice's benchmark (30s clips on a 2020 Lenovo T14s, Ryzen
+  4750U, CPU) gives it 3.99% English word error rate in 2.15s (0.072 of
+  real time), against 4.11% in 2.10s for TDT v2; their numbers, not ours.
+  It would give item 12 text word by word instead of at pauses, and
+  replace the server's repeated passes. onnx-asr 0.12 (installed) supports
+  only Parakeet CTC, RNN-T and TDT v2/v3, so it needs transcribe.cpp
+  (pi-voice uses its Node binding, `transcribe-cpp` 0.4.0); unchecked
+  whether it has a Python binding or a CLI. Hex's vocabulary biasing (item
+  13) is in a transcribe.cpp fork too. Same benchmark: Qwen3-ASR 1.7B was
+  the most accurate in English (3.23%) but took 12.1s.
 - **First words on a cold microphone.** xhisper opens the microphone at the
   press. Hex keeps it open between dictations and includes up to 450ms from
   before the press; with a closed microphone it lost first syllables when
   speech began 150-300ms before the microphone was ready. Measure the time
   from keypress to pw-record's first sample before considering an open
   microphone (privacy, and a Bluetooth headset drops to call-quality audio
-  while its microphone is open).
+  while its microphone is open). Item 14 logs that time; pi-voice also
+  opens the microphone at the press.
+- **A microphone that stops mid-recording.** pi-voice transcribes the audio
+  up to the failure and says the microphone stopped. Here, if pw-record
+  exited on its own, the next press would find no recording running and
+  start a new one: `rm -f "$RECORDING"` deletes the old audio, and a typed
+  "(recording...)" stays in the document. Unchecked whether pw-record ever
+  exits that way; PipeWire usually moves a stream to the new default
+  source when its device goes away (unplugging a headset is the test).
 - **Quiet microphones.** `is_silent` checks the whole recording's peak
   against -50 dBFS. Hex uses the same threshold, but after a quiet laptop
   microphone's dictations were discarded it also keeps a clip with a 180ms
@@ -487,12 +546,19 @@ Steer Parakeet toward names and terms it mishears.
   `media-while-dictating` (item 11): Hex's Duck (lower the output instead of
   muting it) and Labs › Only on speakers (leave other audio alone when the
   output is headphones, which the microphone doesn't hear).
+- **Smaller idea from pi-voice:** a `microphone` setting (`pw-record
+  --target`), so dictation can use another microphone than the system
+  default; pi-voice's picker leaves out the monitor sources of outputs.
 - **Left out on purpose:**
   - OpenAI-compatible LLM endpoints: Ollama covers our use.
   - Vocabulary as a Whisper prompt: `transcription-prompt` already exists
     (Parakeet biasing is item 13).
   - Typing each segment as you talk (Vocalinux's toggle mode): it splits
     sentences at pauses, and streaming at pauses already makes stop fast.
+  - pi-voice's chunking for long recordings: past 40s it cuts at pauses
+    into chunks of about 30s and decodes each once, cheaper than our
+    repeated passes. Under 40s, the usual dictation, it decodes everything
+    at the stop, where ours reuses the latest pass after a ~1s pause.
   - Spoken punctuation commands: Parakeet and the LLM handle punctuation.
   - Tray, settings GUI and history window.
   - Hex's meeting recording, screen annotation and double-tap lock (a tap
