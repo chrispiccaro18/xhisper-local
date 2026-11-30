@@ -92,6 +92,7 @@ SCRIPT_START_US=$(date +%s%6N)
 LOCAL_MODE=0
 LAST_MODE=0
 LAST_RECORDING_MODE=0
+CANCEL_MODE=0
 WRAP_KEY=""
 POST_PROCESS_MODE=""  # Empty = use config/default
 for arg in "$@"; do
@@ -113,6 +114,9 @@ for arg in "$@"; do
     --last-recording)
       LAST_RECORDING_MODE=1
       ;;
+    --cancel)
+      CANCEL_MODE=1
+      ;;
     --mode=*)
       POST_PROCESS_MODE="${arg#--mode=}"
       ;;
@@ -125,7 +129,7 @@ for arg in "$@"; do
       ;;
     *)
       echo "Error: Unknown option '$arg'" >&2
-      echo "Usage: xhisper [--local] [--log] [--last] [--last-recording] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
+      echo "Usage: xhisper [--local] [--log] [--last] [--last-recording] [--cancel] [--mode=auto|standard|command|email] [--leftalt|--rightalt|--leftctrl|--rightctrl|--leftshift|--rightshift|--super]" >&2
       exit 1
       ;;
   esac
@@ -325,6 +329,9 @@ PRESS_REPEAT_GAP_US=250000  # repeats come every ~30ms; none for this long: over
 # has stopped; the press lock stays taken until then (the deadline only
 # matters if the run dies first).
 PRESS_TAIL="${XDG_RUNTIME_DIR:-/tmp}/xhisper.tail"
+# xhisper --cancel skips the lock: it isn't a press of the dictation
+# shortcut, and a cancel soon after the start press would pass for one of
+# its repeats.
 
 # Runs in the background, holding the lock until the press is over
 hold_press_lock() {
@@ -353,7 +360,7 @@ hold_press_lock() {
   fi
 }
 
-if exec {press_lock_fd}>>"$PRESS_LOCK"; then
+if [ "$CANCEL_MODE" -eq 0 ] && exec {press_lock_fd}>>"$PRESS_LOCK"; then
   flock -n "$press_lock_fd"
   case $? in
     0) : > "$PRESS_REPEATS"
@@ -1300,7 +1307,47 @@ finish_dictation() {
   insert_text "$FINAL_TEXT"
 }
 
+# xhisper --cancel: stop the recording and discard it, typing nothing; a
+# typed "(recording...)" is deleted, a preedit one ended. The streaming
+# server follows the recording until its file is gone, then ends the session
+# without transcribing it ("recording abandoned" in the log). Not for a hold,
+# which ends at its release: in its release tail the hold would go on to
+# transcribe the deleted file.
+cancel_dictation() {
+  local mode
+  if ! pgrep -f "$PROCESS_PATTERN" > /dev/null; then
+    echo "Not recording: nothing to cancel" >&2
+    return 1
+  fi
+  if [ "$(cat "$STATUS_MODE_FILE" 2>/dev/null)" = "hold" ]; then
+    audit "CANCEL ignored: a held dictation ends at its release"
+    echo "A held dictation ends when you let go: not cancelled" >&2
+    return 1
+  fi
+  stop_recording
+  rm -f "$RECORDING"
+  # Read after the stop: a start press writes it before showing its status,
+  # and one that finds the recorder stopped shows none (see the start press)
+  mode=$(cat "$STATUS_MODE_FILE" 2>/dev/null)
+  rm -f "$STATUS_MODE_FILE"
+  audit "CANCEL: recording discarded $(( ($(date +%s%6N) - SCRIPT_START_US) / 1000 ))ms after xhisper started"
+  case "$mode" in
+    type) wait_for_key_release
+          delete_n_chars 14 ;;  # "(recording...)"
+    ime) ime_client end ;;
+    # The start press is still deciding: it may have shown the preedit just
+    # before the stop, and ends one it shows after
+    *) use_ime && ime_client end ;;
+  esac
+  return 0
+}
+
 # Main
+
+if [ "$CANCEL_MODE" -eq 1 ]; then
+  cancel_dictation
+  exit
+fi
 
 # Find recording process, if so then stop it
 if pgrep -f "$PROCESS_PATTERN" > /dev/null; then

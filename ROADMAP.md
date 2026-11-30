@@ -24,7 +24,7 @@ for effort.
 | 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Done |
 | 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Done |
 | 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Done |
-| 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Planned |
+| 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Done |
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Planned |
 | 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
 | 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
@@ -315,6 +315,18 @@ Discard a recording without transcribing it.
   session has to end too, without transcribing.
 - **Why:** Hex cancels a tap-mode recording with Escape, or with
   `hex dictation cancel` from a desktop keybinding.
+- **Shipped:** `cancel_dictation` in `xhisper.sh`. It skips the press lock
+  rather than exiting before it, since deleting a typed status needs the
+  daemon. The recorder is stopped first and the status file read after, so
+  a start press still deciding either sees the stopped recorder and shows
+  nothing, or has already shown a preedit, which the cancel ends. Deleting
+  the recording ends the streaming session: the server already stopped
+  following a removed file ("recording abandoned"), so it needed no change.
+  A hold is refused, as its release tail would go on to transcribe the
+  deleted file. The cancelled audio isn't kept as `last.wav`. Live: a
+  preedit `(recording...)` in gedit was cleared; a typed one in VS Code was
+  deleted by 14 backspaces once the cancel shortcut was released (140ms),
+  2ms after the server ended its session; the next dictation was normal.
 
 ## 11. Mute or pause media while dictating
 

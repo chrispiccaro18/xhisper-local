@@ -151,7 +151,7 @@ xhisper --mode=standard    # Plain text formatting
 ## Usage
 
 Tap your shortcut to start and again to stop, or hold it while you speak:
-- **Tap** (released within half a second): starts recording and shows `(recording...)`. The next tap stops and transcribes (shows `(transcribing...)`), then types the result at your cursor. A `(formatting...)` step appears only when an AI pass actually applies (see the matrix below).
+- **Tap** (released within half a second): starts recording and shows `(recording...)`. The next tap stops and transcribes (shows `(transcribing...)`), then types the result at your cursor; `xhisper --cancel` throws the recording away instead (see below). A `(formatting...)` step appears only when an AI pass actually applies (see the matrix below).
 - **Hold**: records until you let go (and a fifth of a second more, so a last word still being said isn't cut), then transcribes the same way. A short sound plays when the hold is recognized; no `(recording...)` appears, because the shortcut's keys are down and hold the focus meanwhile. Needs key state (see Troubleshooting, "Holding the shortcut"); `hold-to-talk : off` makes every press a toggle, and `hold-sound : off` silences the sound.
 
 **Which pipeline runs?** Engine, mode, and configured models combine like this (`cleanup-model` = the fast 0.6B cleanup pass, `post-process-model` = an instruct LLM like Gemma):
@@ -183,6 +183,13 @@ pw-play "$(xhisper --last-recording)"
 ```
 
 `xhisper --last-recording` prints where the latest dictation's audio is kept (`$XDG_RUNTIME_DIR/xhisper-clipboard/last.wav`), so a dictation that came out wrong can be checked against what was recorded. Only the latest one is kept, readable only by you and cleared when you log out; silent and no-speech dictations replace it too.
+
+**Cancel a dictation:**
+```sh
+xhisper --cancel
+```
+
+Stops the recording and throws it away: nothing is transcribed or typed, and the `(recording...)` goes away. Bind it to a shortcut of its own (`Alt+Shift+X`, say); like `--last`, it never counts as a press of the dictation shortcut. It's for tapped dictations: a held one ends when you let go. The cancelled audio isn't kept, so `--last-recording` still gives the dictation before it.
 
 **Non-QWERTY layouts:**
 
