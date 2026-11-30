@@ -1230,6 +1230,114 @@ hold_dictation() {
   finish_dictation
 }
 
+# When the microphone's audio begins, measured from xhisper's start, and
+# from which microphone: one log line per dictation, e.g.
+#   REC audio from 152ms after xhisper started (in the file at 178ms): C922 Pro Stream Webcam
+# "audio from" is when the first recorded sample was captured: the time the
+# audio was seen in the file, less its length. A microphone that starts
+# pinned at full scale adds "; first Nms stuck at full scale": the built-in
+# HDA microphone here gave 0.5-0.6s of -32768 after 20s+ idle, then a DC
+# offset decaying for ~0.3s more. Runs in the background, never delaying
+# the dictation; gives up 2s after the start. $1: the source to name
+# (default: the default source, which pw-record records).
+log_first_audio() {
+  python3 - "$RECORDING" "$SCRIPT_START_US" "$LOGFILE" "${1:-@DEFAULT_AUDIO_SOURCE@}" <<'EOF' 2>/dev/null
+import array, os, subprocess, sys, time
+
+path, start_us, logfile, source = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+RATE, FULL_SCALE = 16000, 32000
+
+
+def now_us():
+    return time.time_ns() // 1000
+
+
+def data_offset(head):
+    if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    pos = 12
+    while pos + 8 <= len(head):
+        size = int.from_bytes(head[pos + 4:pos + 8], "little")
+        if head[pos:pos + 4] == b"data":
+            return pos + 8
+        pos += 8 + size + (size & 1)
+    return None
+
+
+def source_name():
+    try:
+        out = subprocess.run(["wpctl", "inspect", source], capture_output=True,
+                             text=True, timeout=1).stdout
+        for key in ("node.description", "node.nick", "node.name"):
+            for line in out.splitlines():
+                name, _, value = line.strip(" *").partition(" = ")
+                if name == key:
+                    return value.strip('"')
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        return subprocess.run(["pactl", "get-default-source"], capture_output=True,
+                              text=True, timeout=1).stdout.strip() or "?"
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+
+
+def log(message):
+    now = time.time()
+    stamp = time.strftime("%H:%M:%S", time.localtime(now)) + f".{int(now % 1 * 1000):03d}"
+    with open(logfile, "a") as f:
+        f.write(f"[{stamp}] {message}\n")
+
+
+f = offset = seen = None
+size = 0
+give_up = start_us + 2_000_000
+while now_us() < give_up:
+    try:
+        if f is None:
+            f = open(path, "rb")
+        if offset is None:
+            f.seek(0)
+            offset = data_offset(f.read(4096))
+        if offset is not None:
+            size = os.fstat(f.fileno()).st_size - offset
+            if size >= 2:
+                seen = now_us()
+                break
+    except FileNotFoundError:
+        pass
+    time.sleep(0.005)
+if seen is None:
+    log(f"REC no audio within 2s of xhisper's start: {source_name()}")
+    sys.exit()
+
+# A stuck start: the samples from the first one on at full scale, read
+# until the run ends, 1s of audio is in, or the recording stops growing
+f.seek(offset)
+data, stuck, ended = b"", 0, False
+quiet_since = now_us()
+while True:
+    chunk = f.read()
+    if chunk:
+        data += chunk
+        quiet_since = now_us()
+    samples = array.array("h", data[:len(data) // 2 * 2])
+    while stuck < len(samples) and abs(samples[stuck]) >= FULL_SCALE:
+        stuck += 1
+    ended = stuck < len(samples)
+    if ended or len(samples) >= RATE or now_us() - quiet_since > 300_000:
+        break
+    time.sleep(0.02)
+
+audio_from = seen - size * 1_000_000 // (2 * RATE)
+line = (f"REC audio from {(audio_from - start_us) // 1000}ms after xhisper started "
+        f"(in the file at {(seen - start_us) // 1000}ms): {source_name()}")
+if stuck * 1000 // RATE >= 10:
+    line += f"; first {'' if ended else 'at least '}{stuck * 1000 // RATE}ms stuck at full scale"
+log(line)
+EOF
+}
+
 # True if process $1 exits within ~0.3s (15 polls, 20ms apart)
 exits_within_status_grace() {
   local i
@@ -1541,6 +1649,7 @@ else
   # start, for a status to be typed or for the press to show it is a hold
   pw-record --channels=1 --rate=16000 "$RECORDING" &
   record_pid=$!
+  log_first_audio &
   # Left by a run killed while recording; nothing is recording now
   restore_media
   # Until the hotkey's keys are up, the shortcut's key grab keeps the focus

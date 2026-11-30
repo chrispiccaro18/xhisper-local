@@ -78,6 +78,8 @@ User presses hotkey → xhisper.sh toggles recording state (a held shortcut
              if the statuses were typed)
 ```
 
+At every start, `log_first_audio` (background, python stdlib) logs `REC audio from Nms after xhisper started (in the file at Mms): <source>`: when pw-record's first sample was captured (seen in the file, less the audio's length), from SCRIPT_START_US, and the default source's `node.description` (the built-in mic's `node.nick`, "ALC289 Analog", is also the speakers'). A start pinned at full scale (|x| >= 32000 from the first sample, read up to 1s) adds `; first Nms stuck at full scale`. It gives up 2s after the start (`REC no audio within 2s`).
+
 ### Character Input
 
 - **ASCII (32-126)**: Typed directly via uinput keycodes (US QWERTY layout)

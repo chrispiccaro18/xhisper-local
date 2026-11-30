@@ -32,7 +32,7 @@ for effort.
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Done |
 | 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Done |
 | 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
-| 14 | [Time from press to first audio](#14-time-from-press-to-first-audio) | Tiny | Planned |
+| 14 | [Time from press to first audio](#14-time-from-press-to-first-audio) | Tiny | Done |
 
 ## 1. Parakeet at int8
 
@@ -475,6 +475,33 @@ Log how long the microphone takes to deliver audio after the press.
   script's start), not on every dictation.
 - **Why:** pi-voice logs "microphone opened in N ms, N ms after the key
   press" on every dictation.
+- **Shipped:** `log_first_audio` in `xhisper.sh`, started in the background
+  right after pw-record. It logs `REC audio from Nms after xhisper started
+  (in the file at Mms): <source>`:
+  - the first figure is when the first sample was captured (when audio
+    showed up in the file, less the length of what was there), the second
+    when it showed up;
+  - the source is the default's `node.description`, since the built-in
+    microphone's `node.nick` ("ALC289 Analog") is also the speakers';
+  - a start pinned at full scale adds `; first Nms stuck at full scale`
+    (599ms and 492ms on the two recordings kept from the cold-start entry
+    in Later); no audio within 2s logs `REC no audio within 2s`.
+- **Scripted (3 trials each, 25s idle first; the server either starting
+  with the recording or loaded and idle):**
+  - C922 webcam (USB): 140, 144, 144ms cold; 143, 144, 138ms warm.
+  - Built-in microphone: 75, -1, 71ms cold; 82, -5, 82ms warm.
+  - The server's state makes no difference: the time is PipeWire waking a
+    microphone it suspended after 5s unused. 2s after the last use: C922
+    141 then 14ms, built-in -11 and -4ms. A negative time is a first buffer
+    that began before the start.
+- **Live (2026-11-30):** C922: 217ms at the day's first dictation (IBus
+  service, server and microphone all starting), then 76, 67 and 58ms.
+  Built-in: 56ms after about 3 hours unused (server and IBus service
+  starting too), then 65ms.
+- **Not reproduced:** no start stuck at full scale on the built-in
+  microphone (7 starts after 25s to 3 hours unused, `power_save` still 1).
+  The line will flag it if it comes back.
+- **Not done:** the time from the keypress to xhisper's start (Limit).
 
 ## Later / not planned
 
@@ -509,7 +536,9 @@ Log how long the microphone takes to deliver audio after the press.
     20s or more of idle (not after 1-6s), then settles over about 1s, so
     whatever is said in that first half second is lost. Likely the codec
     powering down (`snd_hda_intel` `power_save=1`). That alone would cost
-    the first word, not turn the phrase into one word.
+    the first word, not turn the phrase into one word. Item 14's log line
+    flags it; it didn't recur on 2026-11-30 (7 starts after 25s to 3
+    hours unused).
   - Ideas: test `power_save=0`; trim a stuck start before transcribing; from
     the other apps, don't load or warm up the model during a recording (Hex
     and Vocalinux load before the shortcut works, Voquill after the stop;
@@ -550,8 +579,11 @@ Log how long the microphone takes to deliver audio after the press.
   speech began 150-300ms before the microphone was ready. Measure the time
   from keypress to pw-record's first sample before considering an open
   microphone (privacy, and a Bluetooth headset drops to call-quality audio
-  while its microphone is open). Item 14 logs that time; pi-voice also
-  opens the microphone at the press.
+  while its microphone is open). Item 14 logs that time from xhisper's
+  start: once PipeWire has suspended the microphone (5s unused), about
+  140ms for the C922 webcam and 55-80ms for the built-in one; the
+  desktop's delay from keypress to start comes on top. pi-voice also opens
+  the microphone at the press.
 - **A microphone that stops mid-recording.** pi-voice transcribes the audio
   up to the failure and says the microphone stopped. Here, if pw-record
   exited on its own, the next press would find no recording running and
@@ -559,6 +591,29 @@ Log how long the microphone takes to deliver audio after the press.
   "(recording...)" stays in the document. Unchecked whether pw-record ever
   exits that way; PipeWire usually moves a stream to the new default
   source when its device goes away (unplugging a headset is the test).
+- **A new dictation while the last one is still transcribing.** On
+  2026-11-30 a cold-start hold (0.9s) was still waiting for the server to
+  load when a tap started the next dictation. That start's `rm -f
+  "$RECORDING"` deleted the hold's audio, and pw-record began a new
+  `/tmp/xhisper.wav`. The server came up 2s later and read the new file
+  before it had any audio ("fmt chunk and/or data chunk missing"). The hold
+  failed, its audio was lost, and its "(transcription failed - see xhisper
+  --log)" replaced the new dictation's "(recording...)" preedit, then ended
+  it. With a warm server the window is the stop-to-text time (under a
+  second); with a cold one it is several seconds.
+  - Fix: a recording file per dictation (named by the start run's PID, say,
+    in the private runtime directory), so a start can't touch one still
+    being transcribed. It touches the stop (`PROCESS_PATTERN` finds
+    pw-record by the path), `--watch` and the streaming session's
+    `_replaced` check, `--cancel`, `keep_recording`, and the IBus service,
+    which holds one dictation's preedit at a time.
+  - Open: making sure those files don't outlive their dictation. Each run
+    deletes its own file or keeps it as `last.wav`, but a killed run or a
+    crash leaves one behind. The next start could sweep files whose run is
+    gone (`kill -0` on the PID in the name), and the runtime directory is
+    a tmpfs emptied at logout (`/tmp` lasts until reboot).
+  - Simpler alternative: refuse a start, or show "(busy)", while a
+    dictation is still transcribing.
 - **Quiet microphones.** `is_silent` checks the whole recording's peak
   against -50 dBFS. Hex uses the same threshold, but after a quiet laptop
   microphone's dictations were discarded it also keeps a clip with a 180ms
