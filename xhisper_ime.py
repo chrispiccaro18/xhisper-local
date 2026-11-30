@@ -41,6 +41,15 @@ library, the service needs PyGObject with the IBus typelib):
   --serve          run the service in the foreground
   --stop-server    stop the running service
 
+begin --progress lets the transcription server show the words heard so
+far in place of STATUS while recording: it sends {"cmd": "progress",
+"text": ...} after each streaming pass, shown (the end of it, see
+progress_text) until the next status, finish or end. Words new since the
+last update appear one at a time (show_progress), and a trailing ellipsis
+says more is coming. Without --progress,
+or after any of those, progress is ignored: a late pass can't replace
+"(transcribing...)" or reach a later dictation.
+
 begin and finish take --focus-wait-until US: if no application text field
 has focus, wait for one until US (wall clock, microseconds since the epoch)
 before deciding. A hotkey's key grab takes the focus until its keys are
@@ -92,6 +101,16 @@ SURROUNDING_FRESH_WAIT_S = 0.04  # an answer to asking for the text around the c
 SURROUNDING_WAIT_S = 0.15  # the update a field sends after a commit
 START_WAIT_S = 5.0      # service start until its socket answers
 REQUEST_LIMIT = 1024 * 1024
+# Progress text longer than this shows only its end, from a word start,
+# after an ellipsis: a minute of speech is ~900 characters on one line
+PROGRESS_MAX_CHARS = 80
+PROGRESS_MORE = " \u2026"  # after the progress text: still recording
+# The words new in an update appear one at a time, so the line doesn't jump
+# to new text all at once: this long apart, all within the second limit.
+# Only the last few are revealed (the line shows ~14): earlier ones at once.
+PROGRESS_WORD_MS = 80
+PROGRESS_REVEAL_MAX_MS = 1200
+PROGRESS_REVEAL_MAX_WORDS = 20
 
 EXIT_OK, EXIT_ERROR, EXIT_NO_FIELD, EXIT_UNAVAILABLE, EXIT_UNKNOWN = 0, 1, 3, 4, 5
 
@@ -143,6 +162,26 @@ def send_line(conn: socket.socket, obj: dict):
         conn.sendall((json.dumps(obj) + "\n").encode())
     except OSError:
         pass  # client gave up; nothing to report to
+
+
+def progress_text(text: str, limit: int = PROGRESS_MAX_CHARS) -> str:
+    """The end of text, at most limit characters plus a leading ellipsis."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    space = tail.find(" ")
+    if 0 <= space < len(tail) - 1:
+        tail = tail[space + 1:]  # from a word start, unless it is one long word
+    return "\u2026" + tail
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Equal but for case and punctuation: a pass that moved a comma
+    changes the word in place instead of revealing it again."""
+    def bare(w):
+        return "".join(c for c in w.lower() if c.isalnum())
+    return bare(a) == bare(b)
 
 
 def log(message: str):
@@ -338,6 +377,10 @@ class ImeService:
         self.path = None      # focus-in-id context path (IBus >= 1.5.27)
         self.purpose = None   # IBus.InputPurpose of the focused field
         self.status = None    # preedit status, re-shown when focus moves
+        self.progress = False  # begin --progress: show the server's progress text
+        self.progress_words = []  # the progress text's words shown so far
+        self.progress_pending = []  # its words still to reveal, one at a time
+        self.reveal_source = None  # the GLib timeout revealing them
         self.caps = 0         # IBus.Capabilite flags of the focused field
         self.surrounding = None  # (text, cursor, anchor) around the cursor
         self.surrounding_updates = 0
@@ -479,6 +522,7 @@ class ImeService:
             self._switch_engine(ENGINE_NAME)
 
     def deactivate(self):
+        self.reset_progress(False)
         if not self.active:
             return
         self._clear_status()
@@ -492,6 +536,47 @@ class ImeService:
             self.engine = self.purpose = None
         else:
             log("no previous input method known; leaving the pass-through engine active")
+
+    def reset_progress(self, enabled: bool):
+        """Start (begin --progress) or end showing progress; drops any being revealed."""
+        self.progress = enabled
+        self.progress_words, self.progress_pending = [], []
+        if self.reveal_source is not None:
+            self.GLib.source_remove(self.reveal_source)
+            self.reveal_source = None
+
+    def show_progress(self, text: str):
+        """
+        Show the text so far: the words it shares with what is shown change in
+        place at once, and the rest appear one at a time.
+        """
+        words = text.split()
+        shown, same = self.progress_words, 0
+        while same < min(len(shown), len(words)) and _same_word(shown[same], words[same]):
+            same += 1
+        same = max(same, len(words) - PROGRESS_REVEAL_MAX_WORDS)
+        enabled = self.progress
+        self.reset_progress(enabled)
+        self.progress_words, self.progress_pending = words[:same], words[same:]
+        self._show_progress_words()
+        if self.progress_pending:
+            interval = min(PROGRESS_WORD_MS, PROGRESS_REVEAL_MAX_MS // len(self.progress_pending))
+            self.reveal_source = self.GLib.timeout_add(max(interval, 1), self._reveal_word)
+
+    def _reveal_word(self) -> bool:
+        if not (self.active and self.progress and self.progress_pending):
+            self.reveal_source = None
+            return False
+        self.progress_words.append(self.progress_pending.pop(0))
+        self._show_progress_words()
+        if self.progress_pending:
+            return True
+        self.reveal_source = None
+        return False
+
+    def _show_progress_words(self):
+        if self.progress_words:
+            self.set_status(progress_text(" ".join(self.progress_words)) + PROGRESS_MORE)
 
     def set_status(self, text: str) -> bool:
         self.status = text
@@ -514,6 +599,7 @@ class ImeService:
 
     def commit(self, text: str, fit: bool = False, context: str = None):
         """Commit text, fitted to fresh surrounding text if fit; the text committed, or None."""
+        self.reset_progress(False)
         if not self.is_real_focus():
             return None
         self.status = None
@@ -642,12 +728,26 @@ class ImeService:
                 return {"ok": True, "mode": "type", **info}
             if waited:
                 log(f"a text field got the focus after {waited:.0f}ms (likely the hotkey's key grab ending)")
-            self.on_main(lambda: self.set_status(str(request.get("status", ""))))
+            progress = bool(request.get("progress"))
+
+            def show():
+                self.reset_progress(progress)
+                self.set_status(str(request.get("status", "")))
+            self.on_main(show)
             return {"ok": True, "mode": "ime", **info}
         if cmd == "status":
-            if not self.on_main(lambda: self.active):
-                return {"ok": True, "shown": False}
-            return {"ok": True, "shown": self.on_main(lambda: self.set_status(str(request["text"])))}
+            def show():
+                self.reset_progress(False)
+                return self.active and self.set_status(str(request["text"]))
+            return {"ok": True, "shown": self.on_main(show)}
+        if cmd == "progress":
+            # Checked on the main thread, as status and finish change it there
+            def show():
+                if not (self.active and self.progress):
+                    return False
+                self.show_progress(str(request.get("text", "")))
+                return True
+            return {"ok": True, "shown": self.on_main(show)}
         if cmd == "finish":
             self._activate_and_wait()
             self.wait_real_focus(request.get("focus_until_us"))
@@ -918,6 +1018,7 @@ def main(argv) -> int:
     cmd, args = argv[1], argv[2:]
 
     idle_minutes, log_file, fit, focus_until_us = DEFAULT_IDLE_MINUTES, None, True, None
+    progress = False
     rest = []
     i = 0
     while i < len(args):
@@ -932,6 +1033,9 @@ def main(argv) -> int:
             i += 2
         elif args[i] == "--no-fit":
             fit = False
+            i += 1
+        elif args[i] == "--progress":
+            progress = True
             i += 1
         elif args[i] == "--focus-wait-until" and i + 1 < len(args):
             focus_until_us = int(args[i + 1])
@@ -961,8 +1065,8 @@ def main(argv) -> int:
 
     try:
         if cmd == "begin":
-            reply = call({"cmd": "begin", "status": text, "focus_until_us": focus_until_us},
-                         timeout_s=5)
+            reply = call({"cmd": "begin", "status": text, "focus_until_us": focus_until_us,
+                          "progress": progress}, timeout_s=5)
             return EXIT_OK if reply.get("mode") == "ime" else EXIT_NO_FIELD
         if cmd == "status":
             call({"cmd": "status", "text": text}, timeout_s=2)

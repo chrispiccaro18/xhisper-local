@@ -605,6 +605,12 @@ def download_parakeet(model_name: str, quantization):
 # Parakeet's punctuation can shift with the length of trailing silence, so
 # this also stops the text depending on how long the user waited.
 #
+# With progress on (insert-method ibus, streaming-preedit), each pass's text
+# so far (the cut parts plus the latest pass) also goes to xhisper's IBus
+# service, which shows its end as preedit in place of "(recording...)". The
+# service shows it only for a tap dictation it began with --progress, until
+# the stop's next status; sending stops once the stop request has come.
+#
 # Tested on real dictations of 37-67s: 0-0.6s left to transcribe at stop
 # instead of 2-3s, with fewer punctuation errors than the >25s VAD path, which
 # cuts every 20s even mid-word. Cutting at 600ms pauses split sentences. On
@@ -661,11 +667,13 @@ def _join_tokens(tokens) -> str:
 class StreamSession:
     """Transcribes one recording at its pauses while pw-record writes it."""
 
-    def __init__(self, engine, path: str):
+    def __init__(self, engine, path: str, progress: bool = False):
         import numpy as np
 
         self.engine, self.path = engine, path
         self.note = ""  # how it went, for the log
+        self._progress = progress  # send the text so far to the IBus service
+        self._reported, self._reports = "", 0
         self._vad = None  # loaded on the session's thread: the request returns at once
         self._stopping = threading.Event()
         self._done = threading.Event()
@@ -816,6 +824,7 @@ class StreamSession:
                     if transcribe and not self._stopping.is_set():
                         mid = self._vad_pos - _PAUSE_HOPS // 2 * _VAD_HOP
                         self._on_pause(self._vad_pos, mid)
+                        self._report_progress()
 
     def _on_pause(self, end: int, mid: int):
         """A pause was detected at sample `end`; `mid` is mid-pause."""
@@ -851,6 +860,17 @@ class StreamSession:
             self._cut_at(mid, _join_tokens([t for t, s in zip(tokens, starts) if s < before]))
             self._last_pass = (end, _join_tokens([t for t, s in zip(tokens, starts) if s >= before]))
 
+    def _report_progress(self):
+        """Send the text so far to the IBus service, if it changed."""
+        if not self._progress or self._cancelled or self._stopping.is_set():
+            return
+        latest = self._last_pass[1] if self._last_pass else ""
+        text = " ".join(p for p in self._parts + [latest] if p)
+        if text and text != self._reported:
+            self._reported = text
+            if _send_ime_progress(text):
+                self._reports += 1
+
     def _cut_at(self, sample: int, text: str):
         self._parts.append(text)
         self._cut, self._prev, self._last_pass = sample, None, None
@@ -858,6 +878,12 @@ class StreamSession:
     def _final(self, f):
         if self._cancelled:
             return None
+        text = self._final_text(f)
+        if self._progress:
+            self.note += f", {self._reports} progress updates sent"
+        return text
+
+    def _final_text(self, f):
         # pw-record wrote the real data size as it exited: anything past it
         # is not audio
         f.seek(self._data_offset - 4)
@@ -980,6 +1006,28 @@ def _server_log(message: str):
     _log("server", message)
 
 
+_IME_SOCKET_NAME = "ime.sock"  # xhisper_ime.py's SOCKET_NAME, in the same directory
+
+
+def _send_ime_progress(text: str) -> bool:
+    """
+    Send the words heard so far to xhisper's IBus service, which shows them
+    as preedit if the dictation's begin asked for progress. Fire and forget:
+    no reply is awaited, so a busy or missing service never holds up a pass.
+    """
+    server_dir = _server_dir()
+    if server_dir is None:
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(0.5)
+            conn.connect(str(server_dir / _IME_SOCKET_NAME))
+            conn.sendall((json.dumps({"cmd": "progress", "text": text}) + "\n").encode())
+        return True
+    except OSError:
+        return False
+
+
 class _ServerState:
     """The loaded model and the recording being streamed, if any."""
 
@@ -1034,7 +1082,7 @@ def _handle_request(conn: socket.socket, state: _ServerState) -> bool:
         audio_path = request["audio"]
         if cmd == "watch":
             state.end_session()
-            state.session = StreamSession(engine, audio_path)
+            state.session = StreamSession(engine, audio_path, bool(request.get("progress")))
             _send_line(conn, {"ok": True})
             return True
 
@@ -1188,7 +1236,8 @@ def transcribe_via_server(audio_path: str, model_name: str, device: str, quantiz
     return reply.get("text", "")
 
 
-def watch_recording(audio_path: str, model_name: str, device: str, quantization: str) -> bool:
+def watch_recording(audio_path: str, model_name: str, device: str, quantization: str,
+                    progress: bool = False) -> bool:
     """
     Have the server stream a recording that is starting (see Streaming).
     Run in the background at record start; on failure the recording is just
@@ -1200,6 +1249,7 @@ def watch_recording(audio_path: str, model_name: str, device: str, quantization:
         "model": model_name,
         "device": device,
         "quantization": quantization,
+        "progress": progress,
     }
     deadline = time.monotonic() + 10  # a just-started server binds in well under 1s
     while True:
@@ -1351,6 +1401,11 @@ def main():
         "being recorded, so less is left at stop (with --start-server)",
     )
     server.add_argument(
+        "--watch-progress", action="store_true",
+        help="With --watch, send the words heard so far to xhisper's IBus "
+        "service after each pass, to show as preedit (insert-method ibus)",
+    )
+    server.add_argument(
         "--log-file",
         help="Append the started server's log to this file (--start-server)",
     )
@@ -1376,7 +1431,8 @@ def main():
                     args.parakeet_model, args.device, quantization, args.idle_minutes, args.log_file
                 )
             if args.watch:
-                watch_recording(args.watch, args.parakeet_model, args.device, quantization)
+                watch_recording(args.watch, args.parakeet_model, args.device, quantization,
+                                args.watch_progress)
             return
     except TranscriptionError as e:
         print(e, file=sys.stderr)

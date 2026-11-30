@@ -46,6 +46,14 @@ transcription-server-idle : 5
 # length: the pass at that pause is reused.
 transcription-streaming   : on
 
+# With streaming and insert-method ibus: while you record a tapped dictation,
+# the preedit shows what was heard so far (its last ~80 characters, between
+# ellipses), updated at your pauses, in place of "(recording...)": new words
+# appear one at a time, words heard differently change in place. It's a
+# preview: the text that's inserted at the stop can differ. Holds show none
+# (the shortcut's keys hold the focus).
+streaming-preedit : on
+
 # Whisper Model Settings (whisper engine only):
 # Available models: tiny, base, small, medium, large-v3
 # - tiny: fastest, least accurate (~1GB RAM)

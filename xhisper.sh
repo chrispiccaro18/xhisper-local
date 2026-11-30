@@ -25,6 +25,9 @@ SCRIPT_START_US=$(date +%s%6N)
 #   server transcribes at pauses while you speak, so a long dictation has
 #   little left to transcribe at stop. Dictations under 20s are transcribed
 #   whole; if you pause ~1s before stopping, that is already done too.
+# - streaming-preedit : on (default) or off, with streaming and insert-method
+#   ibus. While you record, a tap dictation's preedit shows the end of what
+#   was heard so far, updated at your pauses, in place of "(recording...)".
 # - model-name : Whisper model size (tiny, base, small, medium, large-v3)
 # - model-device : Device to use (auto, cpu, cuda). whisper: auto detects
 #   CUDA. parakeet: auto/cpu run on CPU (default, fast); cuda runs on the
@@ -163,6 +166,7 @@ parakeet_quantization="int8"
 transcription_server="on"
 transcription_server_idle=5
 transcription_streaming="on"
+streaming_preedit="on"
 model_name="base"
 model_device="auto"
 model_language=""
@@ -220,6 +224,7 @@ if [ -f "$CONFIG_FILE" ]; then
       transcription-server) transcription_server="$value" ;;
       transcription-server-idle) transcription_server_idle="$value" ;;
       transcription-streaming) transcription_streaming="$value" ;;
+      streaming-preedit) streaming_preedit="$value" ;;
       model-name) model_name="$value" ;;
       model-device) model_device="$value" ;;
       model-language) model_language="$value" ;;
@@ -1258,6 +1263,12 @@ use_ime() {
   [ -n "$IME_SCRIPT" ]
 }
 
+# The server sends each streaming pass's text to the IBus service, which
+# shows it while a tap dictation records (see xhisper_ime.py, --progress)
+use_streaming_preedit() {
+  use_streaming && use_ime && [ "$streaming_preedit" = "on" ]
+}
+
 # Run the input-method client. It needs only the standard library, so the
 # python3 that runs transcription works; it starts the IBus service under a
 # Python that has PyGObject. Its errors and the service's log go to the log.
@@ -1518,6 +1529,7 @@ else
   if use_transcription_server; then
     stream_args=()
     use_streaming && stream_args=(--watch "$RECORDING")
+    use_streaming_preedit && stream_args+=(--watch-progress)
     python3 "$TRANSCRIPT_SCRIPT" --start-server --parakeet-model "$parakeet_model" \
       --parakeet-quantization "$parakeet_quantization" \
       --device "$model_device" --idle-minutes "$transcription_server_idle" \
@@ -1544,8 +1556,10 @@ else
 
   if use_ime; then
     wait_for_key_release
+    progress=()
+    use_streaming_preedit && progress=(--progress)
     if ime_client begin --log-file "$LOGFILE" --focus-wait-until "$(ime_focus_deadline)" \
-         -- "(recording...)"; then
+         "${progress[@]}" -- "(recording...)"; then
       STATUS_MODE="ime"
       IME_STATUS="(recording...)"
       audit "PREEDIT [(recording...)]"

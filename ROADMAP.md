@@ -30,7 +30,7 @@ for effort.
 | 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Done |
 | 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Done |
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Done |
-| 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
+| 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Done |
 | 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
 | 14 | [Time from press to first audio](#14-time-from-press-to-first-audio) | Tiny | Planned |
 
@@ -403,6 +403,31 @@ Show the words transcribed so far while recording, instead of
 - **Why:** Hex's Labs › Live typing shows its stream's words as preedit on
   wlroots compositors, unverified on a real one; the IBus half is already
   proven here on GNOME.
+- **Shipped:** `streaming-preedit : on` (default; needs streaming and
+  `insert-method : ibus`).
+  - **Channel:** the start sends `--watch-progress` with the watch request.
+    After each pass the server sends the text so far (cut parts plus the
+    latest pass) to the IBus service's socket, fire and forget, until the
+    stop request comes.
+  - **Gate:** the IBus service shows it only after a tap's `begin
+    --progress`. Any status, commit or end turns that off, so a late pass
+    can't replace "(transcribing...)", and a hold never shows it.
+  - **Display, after two rounds of live feedback:**
+    - First round: the last 80 characters from a word start, after "…".
+      80 felt right. Updates at pauses felt "a little slow, but not too
+      bad", and the line jumping to new words at once was "a little
+      jarring".
+    - Second round, which felt smoother:
+      - a trailing " …";
+      - words an update shares with the line change in place (compared
+        without case and punctuation);
+      - new words appear one at a time, 80ms apart, within 1.2s (at most
+        the last 20 words).
+  - **Live:** 41s and 45s taps sent 6 and 5 updates; a 3s tap with no
+    pause kept "(recording...)" until the stop.
+  - **Not done:** passes at shorter pauses (e.g. 0.6s instead of 1s) would
+    update more often, at a CPU cost while recording. Filler words show in
+    the preview until the final text drops them.
 
 ## 13. Vocabulary biasing for Parakeet
 
