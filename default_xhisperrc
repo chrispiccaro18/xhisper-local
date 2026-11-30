@@ -82,6 +82,13 @@ transcription-prompt     : ""
 # so only map words you never dictate with their literal meaning.
 transcription-corrections : ""
 
+# Filler words: drop um, uh, er and ah from English transcriptions (the
+# parakeet v2 model, or whisper with model-language : en). A transcription
+# made only of fillers, counting mm and hmm ("Uh mm mm.", "Mm-mm-mm.", often
+# made up from a cough or throat clear), types "(no speech detected)"; so
+# "Hmm." alone can't be dictated, though "Hmm, maybe" can. on or off.
+remove-fillers : on
+
 # VAD: silence (ms) before the whisper VAD splits segments. Raise this if
 # speech after a thinking pause still gets dropped (whisper engine only).
 vad-min-silence-ms : 5000

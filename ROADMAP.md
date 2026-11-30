@@ -23,7 +23,7 @@ for effort.
 | 6 | [Release tail for hold-to-talk](#6-release-tail-for-hold-to-talk) | Tiny | Done |
 | 7 | [Keep the last recording](#7-keep-the-last-recording) | Tiny | Done |
 | 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Done |
-| 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Planned |
+| 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Done |
 | 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Planned |
 | 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Planned |
 | 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
@@ -287,6 +287,18 @@ Remove "um" and "uh" when no LLM pass runs.
   list has no mm or hmm, so "Mm-mm-mm." would still be typed; adding them
   means "Hmm." alone can't be dictated.
 - **Why:** Hex ships it (Labs › Remove filler words), with no model.
+- **Shipped:** `remove-fillers : on` (default), as `--remove-fillers` in
+  `xhisper_transcribe.py`, applied in `main` to the final text of any path
+  (server, streaming, one-shot), before `transcription-corrections`. It
+  drops Hex's list with Hex's rules (its 19 test cases pass against the
+  port), and a transcription made only of fillers, counting mm, hmm and
+  identical repeats ("Mm-mm-mm"), comes back empty, so "(no speech
+  detected)"; "Mm-hmm." and "uh-huh" stay words. English-only Parakeet
+  models (v2, ctc, rnnt) and whisper with `model-language : en`. The log
+  notes each removal. Live: "Um I think we should uh ship it. It's um
+  looking very like good." typed "I think we should ship it. It's looking
+  very like good."; a held throat clear that Parakeet wrote as "Hmm." gave
+  "(no speech detected)"; a sentence without fillers was unchanged.
 
 ## 10. `xhisper --cancel`
 
@@ -381,7 +393,7 @@ Steer Parakeet toward names and terms it mishears.
   - Treat a transcription made only of fillers (uh, um, mm, hmm, ah...) as
     no speech. That catches two of those three, with streaming off and the
     whisper engine too; the cost is that "Hmm." alone can't be dictated.
-    Item 9 does this for its filler list.
+    Item 9 now does this, mm and hmm included.
   - Measure real coughs and throat clears against short, soft and
     whispered words from the same mic, to see whether a higher VAD
     threshold separates them (speech scored 0.996+ even for one word).

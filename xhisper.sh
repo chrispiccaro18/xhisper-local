@@ -41,6 +41,8 @@ SCRIPT_START_US=$(date +%s%6N)
 #   words it mishears — e.g. "Claude" heard as "clawed" — are fixed here).
 #   Case-insensitive whole-phrase matches, longest source first:
 #     transcription-corrections : clawed code=Claude Code,clawed=Claude
+# - remove-fillers : on (default) or off - drop um, uh, er, ah from English
+#   transcriptions; one made only of fillers (mm, hmm too) is no speech
 # - post-process-standard : LLM pass for standard text - auto (skip when
 #   parakeet already punctuates), on (always), off (never; command/email
 #   modes are unaffected and always use the LLM)
@@ -164,6 +166,7 @@ non_ascii_initial_delay=0.1
 non_ascii_default_delay=0.025
 post_process_model=""
 transcription_corrections=""
+remove_fillers="on"
 cleanup_model=""
 post_process_timeout=10
 post_process_mode="auto"
@@ -213,6 +216,7 @@ if [ -f "$CONFIG_FILE" ]; then
       model-language) model_language="$value" ;;
       transcription-prompt) transcription_prompt="$value" ;;
       transcription-corrections) transcription_corrections="$value" ;;
+      remove-fillers) remove_fillers="$value" ;;
       vad-min-silence-ms) vad_min_silence_ms="$value" ;;
       silence-threshold) silence_threshold="$value" ;;
       silence-percentage) silence_percentage="$value" ;;
@@ -946,6 +950,8 @@ transcribe() {
     [ -n "$model_language" ] && cmd_args+=(--language "$model_language")
     [ -n "$transcription_prompt" ] && cmd_args+=(--prompt "$transcription_prompt")
   fi
+  # English only: xhisper_transcribe.py checks the model or language
+  [ "$remove_fillers" = "on" ] && cmd_args+=(--remove-fillers)
 
   # Run transcription — stderr goes to the log so failures are diagnosable
   # via 'xhisper --log' instead of silently producing empty output

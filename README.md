@@ -233,6 +233,8 @@ transcription-corrections : clawed code=Claude Code,clawed=Claude
 ```
 Matches are case-insensitive whole phrases, longest source first. Note the trade-off: literal uses of a mapped word are replaced too, so only map words you never dictate with their literal meaning.
 
+**Filler words (`remove-fillers`, on by default):** um, umm, uh, uhh, erm, er and ah are dropped from English transcriptions (parakeet v2, or whisper with `model-language : en`) before corrections and cleanup run: "Um, send it." becomes "Send it." A filler's comma goes with it, and one that started a sentence passes its capital to the next word; "umbrella", "ER" and "uh-huh" are left alone. A transcription made only of fillers, counting mm and hmm ("Uh mm mm.", "Mm-mm-mm.", which Parakeet often makes up from a cough or throat clear), types `(no speech detected)` instead, so "Hmm." alone can't be dictated, though "Hmm, maybe" can. The log notes each removal (`Fillers removed: […] -> […]`). Set `remove-fillers : off` to keep them.
+
 **Parakeet on GPU (optional):** Parakeet runs on CPU by default and is fast there. To run it on an NVIDIA GPU instead, set `model-device : cuda` and install the CUDA 12 build of onnxruntime plus the two libraries its CUDA provider needs:
 ```sh
 pip3 install --break-system-packages 'onnxruntime-gpu==1.24.4' nvidia-curand-cu12 nvidia-cufft-cu12

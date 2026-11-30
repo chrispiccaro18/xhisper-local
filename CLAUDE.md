@@ -66,7 +66,8 @@ User presses hotkey → xhisper.sh toggles recording state (a held shortcut
           │  or faster-whisper
           ├─ no text: "(no speech detected)" if the engine exited 0 (noise
           │  that passed the silence check; with streaming, the VAD heard
-          │  no speech and Parakeet didn't run), "(transcription failed -
+          │  no speech and Parakeet didn't run; with remove-fillers, only
+          │  fillers), "(transcription failed -
           │  see xhisper --log)" if it exited non-zero; exit
           ├─ standard text: cleanup model if cleanup-model set (native
           │  "text:..." prompt; the tuned alias appends the "\nout:" marker),
@@ -100,6 +101,7 @@ Key settings:
 - `transcription-streaming`: on (default) or off — the server transcribes at pauses during recording, so long dictations have little left at stop, and any dictation that ends with a ~1s pause reuses the latest pass (near-instant); needs the server
 - `model-name`: Whisper size (tiny, base, small, medium, large-v3) — whisper engine only
 - `model-device`: auto, cpu, or cuda — whisper always; parakeet stays on CPU for auto/cpu and uses the GPU for cuda via onnxruntime-gpu (pin `==1.24.4`, the last CUDA 12 build; wheels ≥ 1.26 need CUDA 13), plus `nvidia-curand-cu12 nvidia-cufft-cu12`
+- `remove-fillers`: on (default) or off — `--remove-fillers` drops um, umm, uh, uhh, erm, er, ah from English transcriptions (parakeet v2 and the other English-only parakeet models, or whisper with `model-language: en`), with Hex's rules (a filler's comma goes with it, a capitalized one passes its capital on); a transcription made only of fillers, counting mm/hmm and identical repeats ("Mm-mm-mm"), comes back empty, so "(no speech detected)". Applied in `xhisper_transcribe.py`'s `main` to the final text of any path, before `transcription-corrections`
 - `transcription-corrections`: comma-separated from=to phrase map applied to raw transcriptions (ASR mishear fixups, e.g. `clawed code=Claude Code,clawed=Claude`); case-insensitive whole-phrase, longest source first
 - `vad-min-silence-ms`: pause length before whisper VAD splits (default 5000)
 - `post-process-model`: Ollama instruct model (e.g., gemma3:4b); used for command/email modes, and for standard text per the next two keys

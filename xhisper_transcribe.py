@@ -7,6 +7,7 @@ recordings (--serve / --start-server / --use-server).
 """
 
 import os
+import re
 import sys
 import json
 import stat
@@ -155,6 +156,150 @@ def _release_memory():
 
 
 _malloc_trim = None
+
+
+# Filler words (--remove-fillers), English only: "er" and "um" are ordinary
+# words in German and Portuguese. The removal rules are ported from Hex
+# (anomalyco/hex, src/dictation/filler_words.rs, MIT): a filler is a whole
+# word, lowercase or with only its first letter capitalized ("umbrella",
+# "error", "ER" and "uh-huh" stay); a comma or ellipsis after it goes with
+# it, the spaces around it close up, a capitalized one that started a
+# sentence passes its capital on, and line breaks stay. Parakeet rarely
+# writes fillers in dictation; what it does write is mostly made up from a
+# cough or throat clear ("Uh mm mm mm.", "Mm-mm-mm."), so a transcription
+# made only of fillers, counting mm and hmm, is treated as no speech.
+_FILLERS = ("um", "umm", "uh", "uhh", "erm", "er", "ah")
+_ENGLISH_PARAKEET_MODELS = {
+    "nemo-parakeet-tdt-0.6b-v2", "nemo-parakeet-ctc-0.6b", "nemo-parakeet-rnnt-0.6b",
+}
+_HUM = re.compile(r"m{2,}|h+m+")  # mm, mmm, hm, hmm
+_WORD = re.compile(r"[^\W_]+(?:[-'’][^\W_]+)*")
+
+
+def _joins_word(c: str) -> bool:
+    return c.isalnum() or c in "-'’"
+
+
+def _is_space(c: str) -> bool:
+    return c.isspace() and c != "\n"
+
+
+def _filler_at(chars, start: int):
+    """Where the filler starting at `start` ends, if one does."""
+    if start > 0 and _joins_word(chars[start - 1]):
+        return None
+    for word in _FILLERS:
+        end = start + len(word)
+        candidate = chars[start:end]
+        if len(candidate) < len(word):
+            continue
+        if all(c == w or (i == 0 and c == w.upper())
+               for i, (c, w) in enumerate(zip(candidate, word))) \
+                and (end >= len(chars) or not _joins_word(chars[end])):
+            return end
+    return None
+
+
+def _skip_spaces(chars, index: int) -> int:
+    while index < len(chars) and _is_space(chars[index]):
+        index += 1
+    return index
+
+
+def _after_filler(chars, end: int) -> int:
+    """Where the text continues after a filler, past its own comma or ellipsis."""
+    index = _skip_spaces(chars, end)
+    if index < len(chars) and chars[index] in ",…":
+        index += 1
+    elif chars[index:index + 3] == [".", ".", "."]:
+        index += 3
+    return _skip_spaces(chars, index)
+
+
+def _trim_end(out, also=""):
+    while out and (_is_space(out[-1]) or out[-1] in also):
+        out.pop()
+
+
+def _sentence_start(out) -> bool:
+    return not out or out[-1] in ".!?\n"
+
+
+def _needs_space(out) -> bool:
+    if not out or out[-1] in "\n([{“‘":
+        return False
+    if out[-1] == '"':
+        return len(out) > 1 and not out[-2].isspace()
+    return True
+
+
+def remove_fillers(text: str) -> str:
+    """`text` without um, umm, uh, uhh, erm, er and ah (see _FILLERS)."""
+    chars = list(text)
+    out = []
+    removed = capitalize = False  # removed: the next text decides the spacing
+    i = 0
+    while i < len(chars):
+        end = _filler_at(chars, i)
+        if end is not None:
+            _trim_end(out)
+            if not removed:
+                capitalize = chars[i].isupper() and _sentence_start(out)
+            i = _after_filler(chars, end)
+            removed = True
+            continue
+        c = chars[i]
+        i += 1
+        if removed:
+            if _is_space(c):
+                continue
+            if c == "\n":
+                removed = capitalize = False
+                out.append(c)
+                continue
+            if c in ".!?," and _sentence_start(out):
+                continue
+            removed = False
+            closing = c in ".,;:!?)]}”’…" or (c == '"' and (i >= len(chars) or not chars[i].isalnum()))
+            if closing:
+                _trim_end(out, ",")
+                capitalize = False
+            else:
+                if _needs_space(out):
+                    out.append(" ")
+                if capitalize:
+                    capitalize = False
+                    out.append(c.upper())
+                    continue
+        out.append(c)
+    if removed:
+        _trim_end(out, ",")
+    return "".join(out)
+
+
+def _only_fillers(text: str) -> bool:
+    """Whether every word is a filler, mm or hmm, or one repeated ("Mm-mm-mm")."""
+    words = _WORD.findall(text)
+    for word in words:
+        parts = {part.lower() for part in word.split("-")}
+        if len(parts) != 1:  # "mm-hmm" and "uh-huh" are words
+            return False
+        part = parts.pop()
+        if part not in _FILLERS and not _HUM.fullmatch(part):
+            return False
+    return bool(words)
+
+
+def drop_fillers(text: str) -> str:
+    """The text for --remove-fillers: empty if it is only fillers."""
+    return "" if _only_fillers(text) else remove_fillers(text)
+
+
+def _fillers_apply(args) -> bool:
+    """Whether --remove-fillers applies: an English-only model or language."""
+    if args.engine == "parakeet":
+        return args.parakeet_model in _ENGLISH_PARAKEET_MODELS
+    return (args.language or "").lower() == "en"
 
 
 def _wav_duration_s(audio_path: str):
@@ -1160,6 +1305,12 @@ def main():
         help="Silence (ms) before the whisper VAD splits segments (default: 5000)",
     )
     parser.add_argument(
+        "--remove-fillers",
+        action="store_true",
+        help="Drop um, uh, er and ah from English transcriptions; one made only "
+        "of fillers (mm and hmm too) comes back empty",
+    )
+    parser.add_argument(
         "--debug",
         action="store_true",
         help="Enable debug output",
@@ -1271,6 +1422,11 @@ def main():
                 prompt=args.prompt,
                 vad_min_silence_ms=args.vad_min_silence_ms,
             )
+        if args.remove_fillers and result and _fillers_apply(args):
+            without = drop_fillers(result)
+            if without != result:
+                print(f"Fillers removed: [{result}] -> [{without}]", file=sys.stderr)
+                result = without
         print(result)
     except TranscriptionError as e:
         print(e, file=sys.stderr)
