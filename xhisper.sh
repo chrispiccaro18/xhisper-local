@@ -74,6 +74,10 @@ SCRIPT_START_US=$(date +%s%6N)
 #   toggle only. A held dictation shows no "(recording...)": the shortcut's
 #   keys are down and hold the focus. hold-sound (on, default) plays a short
 #   sound instead when the hold is recognized.
+# - media-while-dictating : off (default), mute or pause. Keeps music and
+#   videos out of the recording: mute mutes the output while recording,
+#   pause pauses the media players that are playing (MPRIS: most players
+#   and browsers). The stop restores only what xhisper changed.
 # Note: model-language, transcription-prompt, and vad-min-silence-ms apply to
 # the whisper engine only; parakeet v2 is English-only, v3 auto-detects.
 
@@ -181,6 +185,7 @@ type_ascii_punctuation="on"
 paste_shortcut="auto"
 hold_to_talk="on"
 hold_sound="on"
+media_while_dictating="off"
 
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/xhisper/xhisperrc"
 
@@ -237,6 +242,7 @@ if [ -f "$CONFIG_FILE" ]; then
       paste-shortcut) paste_shortcut="$value" ;;
       hold-to-talk) hold_to_talk="$value" ;;
       hold-sound) hold_sound="$value" ;;
+      media-while-dictating) media_while_dictating="$value" ;;
     esac
   done < "$CONFIG_FILE"
 fi
@@ -1044,13 +1050,141 @@ press_is_hold() {
   esac
 }
 
+# Returns once the sound has played: hold_dictation runs it in the
+# background, and mutes the output only after it
 play_hold_sound() {
   [ "$hold_sound" = "on" ] && [ -f "$HOLD_SOUND" ] || return 0
   if command -v pw-play > /dev/null; then
-    pw-play "$HOLD_SOUND" > /dev/null 2>&1 &
+    pw-play "$HOLD_SOUND" > /dev/null 2>&1
   elif command -v paplay > /dev/null; then
-    paplay "$HOLD_SOUND" > /dev/null 2>&1 &
+    paplay "$HOLD_SOUND" > /dev/null 2>&1
   fi
+}
+
+# media-while-dictating: keep music and videos out of the recording. mute
+# mutes the default output (wpctl, else pactl) unless it is muted already;
+# pause pauses the MPRIS players that are playing, over the session D-Bus,
+# and mutes the output if anything else still plays: a game, or any app
+# without media controls. Not that app's own stream: the sound server
+# remembers a stream's mute per app (tested: a new stream from an app whose
+# stream ended muted started muted), so an app that quit or opened another
+# stream mid-dictation could stay muted for good. Each change is noted in MEDIA_STATE as it is made, and stop_recording
+# undoes them; one a run left behind (killed meanwhile) is undone by the
+# next start.
+MEDIA_STATE="${XDG_RUNTIME_DIR:-/tmp}/xhisper.media"
+MPRIS_PREFIX="org.mpris.MediaPlayer2."
+MPRIS_PATH="/org/mpris/MediaPlayer2"
+
+dbus_call() {
+  dbus-send --session --print-reply --reply-timeout=500 "$@" 2>/dev/null
+}
+
+mpris_players() {
+  dbus_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames \
+    | grep -o '"org\.mpris\.MediaPlayer2\.[^"]*"' | tr -d '"'
+}
+
+# Playing, Paused or Stopped
+mpris_status() {
+  dbus_call --dest="$1" "$MPRIS_PATH" org.freedesktop.DBus.Properties.Get \
+    string:org.mpris.MediaPlayer2.Player string:PlaybackStatus | grep -o '"[A-Za-z]*"' | tr -d '"'
+}
+
+# $1: the player's bus name, $2: Pause or Play
+mpris_player() {
+  dbus_call --dest="$1" "$MPRIS_PATH" "org.mpris.MediaPlayer2.Player.$2" > /dev/null
+}
+
+# The apps playing sound: the names of the output streams neither corked
+# (paused) nor muted, one per line. Empty without pactl.
+playing_apps() {
+  command -v pactl > /dev/null || return 0
+  LC_ALL=C pactl list sink-inputs 2>/dev/null | awk '
+    function done() { if (open && !corked && !muted) print name }
+    /^Sink Input #/ { done(); open = 1; corked = muted = 0; name = "an app" }
+    /^\tCorked: yes/ { corked = 1 }
+    /^\tMute: yes/ { muted = 1 }
+    /^\t\tapplication\.name = / { sub(/^[^"]*"/, ""); sub(/"$/, ""); name = $0 }
+    END { done() }' | sort -u
+}
+
+# Mute the default output unless it is muted already. $1: why, for the log.
+mute_output() {
+  local id
+  if command -v wpctl > /dev/null; then
+    id=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null | sed -n '1s/^id \([0-9]*\),.*/\1/p')
+    if [ -n "$id" ] && ! wpctl get-volume "$id" 2>/dev/null | grep -q MUTED \
+        && wpctl set-mute "$id" 1; then
+      echo "mute wpctl $id" >> "$MEDIA_STATE"
+      audit "MEDIA muted the output (wpctl $id)$1"
+    fi
+  elif command -v pactl > /dev/null; then
+    id=$(pactl get-default-sink 2>/dev/null)
+    if [ -n "$id" ] && [ "$(pactl get-sink-mute "$id" 2>/dev/null)" = "Mute: no" ] \
+        && pactl set-sink-mute "$id" 1; then
+      echo "mute pactl $id" >> "$MEDIA_STATE"
+      audit "MEDIA muted the output (pactl $id)$1"
+    fi
+  fi
+}
+
+# A paused player's stream can take a moment to cork: wait this long for
+# the streams to stop before muting the output for what still plays
+MEDIA_CORK_WAIT_MS=500
+
+# Runs in the background once the press is known to be a tap, or a hold
+# after its sound
+quiet_media() {
+  local name paused="" apps waited=0
+  case "$media_while_dictating" in
+    mute) mute_output ;;
+    pause)
+      if command -v dbus-send > /dev/null; then
+        for name in $(mpris_players); do
+          [ "$(mpris_status "$name")" = "Playing" ] && mpris_player "$name" Pause || continue
+          echo "pause $name" >> "$MEDIA_STATE"
+          audit "MEDIA paused ${name#"$MPRIS_PREFIX"}"
+          paused=1
+        done
+      fi
+      apps=$(playing_apps)
+      if [ -n "$paused" ]; then
+        while [ -n "$apps" ] && (( waited < MEDIA_CORK_WAIT_MS )); do
+          sleep 0.05
+          (( waited += 50 ))
+          apps=$(playing_apps)
+        done
+        [ -z "$apps" ] && audit "MEDIA the paused players went quiet within ${waited}ms"
+      fi
+      # No media controls (a game, most apps): mute the output instead
+      [ -n "$apps" ] && mute_output ": ${apps//$'\n'/, } still playing" ;;
+    *) return 0 ;;
+  esac
+  # Stopped meanwhile: the stop came before this was noted, and found nothing
+  kill -0 "$record_pid" 2>/dev/null || restore_media
+}
+
+# Undo what quiet_media changed. The rename claims the changes, so a stop
+# and a quiet_media that both restore never undo one twice.
+restore_media() {
+  [ -e "$MEDIA_STATE" ] || return 0
+  local claimed="$MEDIA_STATE.$BASHPID" kind what where
+  mv -f "$MEDIA_STATE" "$claimed" 2>/dev/null || return 0
+  while read -r kind what where; do
+    case "$kind" in
+      mute)
+        case "$what" in
+          wpctl) wpctl set-mute "$where" 0 ;;
+          pactl) pactl set-sink-mute "$where" 0 ;;
+        esac && audit "MEDIA unmuted the output ($what $where)" ;;
+      pause)
+        # Only one still paused: a player stopped or played meanwhile stays so
+        if [ "$(mpris_status "$what")" = "Paused" ] && mpris_player "$what" Play; then
+          audit "MEDIA resumed ${what#"$MPRIS_PREFIX"}"
+        fi ;;
+    esac
+  done < "$claimed"
+  rm -f "$claimed"
 }
 
 # The start press of a hold: record until the release and HOLD_TAIL_MS
@@ -1060,7 +1194,7 @@ hold_dictation() {
   local out released_us
   echo "hold" > "$STATUS_MODE_FILE"
   audit "HOLD: recording until the shortcut is released"
-  play_hold_sound
+  { play_hold_sound; quiet_media; } > /dev/null 2>> "$LOGFILE" &
   out=$("$XHISPERTOOL" wait-keys-released "$HOLD_MAX_MS" 2>>"$LOGFILE")
   [ $? -eq 3 ] && audit "KEYS still held after ${HOLD_MAX_MS}ms: stopping"
   released_us=$(date +%s%6N)
@@ -1114,6 +1248,9 @@ stop_recording() {
       sleep 0.01
     done
   done
+  # Sound and media back on, in the background, while transcribing
+  [ -e "$MEDIA_STATE" ] && { restore_media > /dev/null 2>> "$LOGFILE" & }
+  return 0
 }
 
 # Input method (insert-method ibus) — see xhisper_ime.py
@@ -1392,6 +1529,8 @@ else
   # start, for a status to be typed or for the press to show it is a hold
   pw-record --channels=1 --rate=16000 "$RECORDING" &
   record_pid=$!
+  # Left by a run killed while recording; nothing is recording now
+  restore_media
   # Until the hotkey's keys are up, the shortcut's key grab keeps the focus
   # off the text field and IBus reports no field: decide after the release.
   # Meanwhile, start the input method's service if it isn't running (~0.1s).
@@ -1401,6 +1540,7 @@ else
     hold_dictation
     exit
   fi
+  [ "$media_while_dictating" != "off" ] && quiet_media > /dev/null 2>> "$LOGFILE" &
 
   if use_ime; then
     wait_for_key_release
@@ -1433,4 +1573,6 @@ else
     type_text "(recording...)"
     wait "$record_pid"
   fi
+  # Stopped by a stop press, which restores media too, or exited on its own
+  restore_media
 fi

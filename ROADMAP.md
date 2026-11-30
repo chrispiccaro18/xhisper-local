@@ -25,7 +25,7 @@ for effort.
 | 8 | [Server memory after long dictations](#8-server-memory-after-long-dictations) | Small | Done |
 | 9 | [Filler words without a model](#9-filler-words-without-a-model) | Small | Done |
 | 10 | [`xhisper --cancel`](#10-xhisper---cancel) | Small | Done |
-| 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Planned |
+| 11 | [Mute or pause media while dictating](#11-mute-or-pause-media-while-dictating) | Small-medium | Done |
 | 12 | [Streamed text as preedit](#12-streamed-text-as-preedit) | Medium | Planned |
 | 13 | [Vocabulary biasing for Parakeet](#13-vocabulary-biasing-for-parakeet) | Large | Planned |
 
@@ -346,6 +346,33 @@ Keep music and video out of the recording.
   at the next run.
 - **Why:** Hex does both (`wpctl` or `pactl`, MPRIS over D-Bus) and restores
   only what it changed.
+- **Shipped:** `media-while-dictating : off` (default, as in Hex), `mute` or
+  `pause`.
+  - **Timing:** `quiet_media` runs in the background once a press is known
+    to be a tap, and for a hold after its sound, which now plays in the
+    foreground of that job so a mute can't cut it off.
+  - **Restoring:** each change is appended to `$XDG_RUNTIME_DIR/xhisper.media`
+    as it is made. `restore_media` claims the file by renaming it, so two
+    restorers never undo a change twice. It runs from `stop_recording` (a
+    stop, a hold's end, `--cancel`), from the start run after its `wait`,
+    and at the next start for a run that was killed. A player is played
+    again only if it is still Paused.
+  - **Pause fallback:** games and most apps have no MPRIS player; the live
+    test with a LÖVE game showed pause leaving it audible. Pause mode now
+    also mutes the output when an output stream is still playing (pactl),
+    after waiting up to 500ms for paused players' streams to stop. It never
+    mutes a single app's stream, because WirePlumber 0.4.17 restored an
+    app's mute on its next stream (tested): an app that quit or opened a
+    new stream mid-dictation would have stayed muted.
+  - **Live:**
+    - Firefox paused 31ms after a tap's release, and 118-223ms into a hold
+      (after the sound). It resumed 4-6ms after the stop, and its stream
+      went quiet before the first check.
+    - A game alone muted the output 42ms after a tap. With a video as well,
+      it muted 0.6s after the pause.
+    - The game, quit and relaunched mid-dictation, stayed silent until the
+      stop, then played normally.
+    - Mute mode unmuted 9-15ms after each stop.
 
 ## 12. Streamed text as preedit
 
@@ -456,7 +483,10 @@ Steer Parakeet toward names and terms it mishears.
   seen here.
 - **Smaller ideas from Hex:** a formatting mode per application (by window
   class, which `focused_terminal` already reads), typing the last dictation
-  again (`--last` only copies it), and a sound at a hold's release.
+  again (`--last` only copies it), and a sound at a hold's release. For
+  `media-while-dictating` (item 11): Hex's Duck (lower the output instead of
+  muting it) and Labs › Only on speakers (leave other audio alone when the
+  output is headphones, which the microphone doesn't hear).
 - **Left out on purpose:**
   - OpenAI-compatible LLM endpoints: Ollama covers our use.
   - Vocabulary as a Whisper prompt: `transcription-prompt` already exists

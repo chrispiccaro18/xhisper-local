@@ -154,6 +154,15 @@ paste-shortcut : auto
 hold-to-talk : on
 hold-sound   : on
 
+# Music or a video playing while you dictate is recorded with your voice, and
+# speech in it can end up in the text. mute mutes the output while recording.
+# pause pauses the media players that are playing (most players and browsers,
+# over MPRIS) and resumes them after; apps it can't pause, such as games,
+# have no media controls, so if one is still playing, pause also mutes the
+# output (this needs pactl). Either way only what xhisper changed is
+# restored, as soon as the recording stops. off = leave other audio alone.
+media-while-dictating : off
+
 # AI Post-Processing (optional):
 # Improve grammar, punctuation, and capitalization using local models via
 # Ollama — a fast dedicated cleanup model for standard text, and/or an
