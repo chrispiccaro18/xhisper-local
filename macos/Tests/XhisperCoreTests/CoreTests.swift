@@ -210,6 +210,17 @@ import Testing
         #expect(m.shortcutUp(at: 1) == nil)
     }
 
+    @Test func startedByScriptStopsAtTap() {
+        var m = ShortcutMachine()
+        #expect(m.startToggled() == .start)
+        #expect(m.startToggled() == nil)
+        #expect(m.thresholdPassed(at: 5) == nil)
+        #expect(m.shortcutDown(at: 6) == nil)
+        #expect(m.startToggled() == nil)
+        #expect(m.shortcutUp(at: 6.1) == .stop)
+        #expect(!m.isActive)
+    }
+
     @Test func holdToTalkOff() {
         var m = ShortcutMachine(holdToTalk: false)
         #expect(m.shortcutDown(at: 0) == .start)

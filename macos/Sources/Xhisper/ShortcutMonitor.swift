@@ -59,6 +59,15 @@ final class ShortcutMonitor: @unchecked Sendable {
     /// The recording ended without the shortcut
     func reset() { lock.withLock { machine.reset() } }
 
+    /// Start as a tap would. Does nothing during a dictation, or while the
+    /// shortcut isn't being watched, as nothing could stop it then.
+    func startDictation() {
+        lock.withLock {
+            guard tap != nil else { return }
+            send(machine.startToggled())
+        }
+    }
+
     /// False if the tap can't be created: no Accessibility permission
     func start() -> Bool {
         guard !isRunning else { return true }

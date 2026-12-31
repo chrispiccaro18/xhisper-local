@@ -48,6 +48,19 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// `xhisper://start`, for scripts. `monitor` is still nil if the URL
+    /// launched the app; that only launches it.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme?.lowercased() == "xhisper", url.host() == "start" else {
+                Log.write("ignored an unknown URL")
+                continue
+            }
+            Log.write("start requested by URL")
+            monitor?.startDictation()
+        }
+    }
+
     private func checkAccessibility() {
         let trusted = AXIsProcessTrusted()
         if trusted, !monitor.isRunning {

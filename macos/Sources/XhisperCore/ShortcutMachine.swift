@@ -75,6 +75,13 @@ public struct ShortcutMachine: Sendable {
         return .held
     }
 
+    /// Start as a tap would, without the shortcut: the next tap stops it
+    public mutating func startToggled() -> Action? {
+        guard state == .idle else { return nil }
+        state = .toggled
+        return .start
+    }
+
     /// Another key or a mouse button went down
     public mutating func otherInput() -> Action? {
         switch state {

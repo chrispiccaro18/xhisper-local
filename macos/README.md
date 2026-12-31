@@ -45,6 +45,8 @@ any trust list.
   Alice"), drops repeated words and formats numbers with a small local model.
   See below. The menu can copy the last dictation as dictated
 - **Escape** cancels
+- **Scripts** can start a dictation with `open -g xhisper://start`; it's like a
+  tap, so tap to stop. It does nothing during a dictation
 - Option still works in key combinations: pressing another key within half a
   second discards the recording. The start sound plays, the output mutes for a
   moment if muting is on, and the microphone indicator may flash.
