@@ -30,8 +30,14 @@ cleanup-model:
 	cd build/cleanup && ollama create xhisper-cleanup-1 -f Modelfile
 	rm -rf build/cleanup
 
+# Some versions of the Command Line Tools (26.3) have Swift Testing but don't
+# look for it there; Xcode has no such folder and needs no flags
+TESTING = $(wildcard $(shell xcode-select -p)/Library/Developer/Frameworks)
+TEST_FLAGS = $(if $(TESTING),-Xswiftc -F -Xswiftc $(TESTING) -Xlinker -F -Xlinker $(TESTING) \
+  -Xlinker -rpath -Xlinker $(TESTING))
+
 test:
-	swift test
+	swift test $(TEST_FLAGS)
 
 install: app
 	mkdir -p "$(HOME)/Applications"
