@@ -8,6 +8,10 @@ public struct Config: Equatable, Sendable {
     public var removeFillers = true
     public var silenceThreshold = -50.0
     public var smartInsert = true
+    /// The Ollama model that cleans dictations up; empty = none
+    public var cleanupModel = ""
+    public var cleanupStandardText = true
+    public var cleanupTimeout = 10.0
     public var holdToTalk = true
     public var holdSound = true
     /// macOS only: seconds without speech after which a tapped recording
@@ -27,6 +31,9 @@ public struct Config: Equatable, Sendable {
             case "transcription-corrections": corrections = value
             case "remove-fillers": removeFillers = value != "off"
             case "silence-threshold": silenceThreshold = Double(value) ?? silenceThreshold
+            case "cleanup-model": cleanupModel = value
+            case "post-process-standard": cleanupStandardText = value != "off"
+            case "post-process-timeout": cleanupTimeout = Double(value) ?? cleanupTimeout
             case "smart-insert": smartInsert = value != "off"
             case "hold-to-talk": holdToTalk = value != "off"
             case "hold-sound": holdSound = value != "off"

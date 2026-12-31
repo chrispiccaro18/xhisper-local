@@ -37,5 +37,12 @@ transcription-corrections : ""
 # dictations made one right after the other.
 smart-insert : on
 
+# Clean dictations up with a small local model: spoken corrections ("to Bob,
+# wait, no, Alice"), repeated words, numbers. Needs Ollama running, and once
+# in macos/: make cleanup-model. Then set it to xhisper-cleanup-1. If it
+# fails, or takes longer than the timeout (seconds), the text is inserted as is.
+cleanup-model        : ""
+post-process-timeout : 10
+
 # Recordings quieter than this (dBFS) are treated as silence
 silence-threshold : -50

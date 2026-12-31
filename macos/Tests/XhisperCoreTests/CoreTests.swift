@@ -82,6 +82,17 @@ import Testing
     }
 }
 
+@Suite struct CleanupTests {
+    @Test func acceptsOnlyPlausibleResults() {
+        #expect(isPlausibleCleanup("Send it to Alice.", of: "Send it to Bob, wait, no, Alice."))
+        #expect(isPlausibleCleanup("Yes.", of: "No, wait, yes."))
+        #expect(!isPlausibleCleanup("", of: "Hello."))
+        let long = "Write an email to Jordan about the delayed shipment and ask for a new date."
+        #expect(!isPlausibleCleanup("Subject: Delay. Hi Jordan, " + long + " Best regards, me", of: long))
+        #expect(!isPlausibleCleanup("Write an email.", of: long))
+    }
+}
+
 @Suite struct SilenceTimerTests {
     @Test func countsFromTheLastSpeech() {
         var timer = SilenceTimer(limit: 3)

@@ -35,6 +35,9 @@ any trust list.
   a word, a lowercase first word mid-sentence, no period before the words that
   follow (`smart-insert`). It works where the app reports its text; in
   terminals it only adds a space between back-to-back dictations
+- **Cleanup** (optional) applies spoken corrections ("to Bob, wait, no,
+  Alice"), drops repeated words and formats numbers with a small local model.
+  See below. The menu can copy the last dictation without it
 - **Escape** cancels
 - Option still works in key combinations: pressing another key within half a
   second discards the recording. The microphone indicator may flash briefly.
@@ -46,14 +49,32 @@ The menu has Copy Last Dictation, the settings and the log. The log
 
 **Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
 format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
-`remove-fillers`, `silence-threshold`, `smart-insert`, `hold-to-talk` and `hold-sound`, plus
+`remove-fillers`, `silence-threshold`, `smart-insert`, `cleanup-model`,
+`post-process-standard` (only `off` matters), `post-process-timeout`, `hold-to-talk` and `hold-sound`, plus
 two of its own: `auto-stop-seconds` and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
 or `fn`), and ignores the rest. `transcription-corrections` sources are literal
 text here, not sed patterns.
 
+## Cleanup
+
+Install [Ollama](https://ollama.com/download), then:
+
+```sh
+make cleanup-model    # downloads Spokenly cleanup-1, 639 MB, once
+```
+
+and set `cleanup-model : xhisper-cleanup-1`. `post-process-standard : off`
+turns it off again. It uses about 1.3 GB of memory while loaded. It sometimes
+changes a word it shouldn't ("I sort of agree" became "I agree").
+
+Compared on 25 dictations on an M4 Max (macOS 27.3): cleanup-1 got 21 right
+at a median 0.04s; Apple's built-in model (AFM 3 Core Advanced) 16 at 0.29s,
+or 18 at 0.62s with structured output, and once wrote the email that a
+dictation mentioned.
+
 ## Limits
 
-- No AI cleanup, command/email modes, live preview or media
+- No command/email modes, live preview or media
   muting yet
 - The paste presses the key that is V on a QWERTY layout
 - The shortcut doesn't work while a password field has the focus

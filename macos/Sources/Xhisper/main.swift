@@ -12,9 +12,10 @@ if arguments.count == 3, arguments[1] == "--transcribe" {
             let config = Config.load()
             let transcriber = Transcriber(multilingual: config.isMultilingual)
             try await transcriber.warmUp()
+            Cleanup(config)?.preload()
             let start = Date()
-            let text = try await dictatedText(samples, transcriber: transcriber, config: config)
-            print(text ?? "(no speech detected)")
+            let dictation = try await dictatedText(samples, transcriber: transcriber, config: config)
+            print(dictation?.text ?? "(no speech detected)")
             let timing = String(
                 format: "%.1fs of audio in %.3fs\n", Double(samples.count) / Recorder.sampleRate,
                 Date().timeIntervalSince(start))

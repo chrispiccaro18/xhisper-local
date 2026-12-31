@@ -17,6 +17,19 @@ app:
 	    --keychain "$$(echo "$$identity" | sed -n 2p)" --timestamp=none $(APP)
 	codesign --verify --strict $(APP)
 
+# ollama pull of the hf.co name fails on its metadata ("no Location header",
+# Ollama 0.40.26), so fetch the file itself
+CLEANUP_URL = https://huggingface.co/spokenly/cleanup-1-gguf/resolve/main/cleanup-1-q8_0.gguf
+CLEANUP_SHA = 66509e0fe1578d2ac4b0773c79a6c83e8d6f218618dfe11e4532beacd999b6e8
+
+cleanup-model:
+	mkdir -p build/cleanup
+	curl -fL -o build/cleanup/model.gguf $(CLEANUP_URL)
+	echo "$(CLEANUP_SHA)  build/cleanup/model.gguf" | shasum -a 256 -c
+	cp Resources/cleanup-1.Modelfile build/cleanup/Modelfile
+	cd build/cleanup && ollama create xhisper-cleanup-1 -f Modelfile
+	rm -rf build/cleanup
+
 test:
 	swift test
 
@@ -32,4 +45,4 @@ uninstall:
 clean:
 	rm -rf .build build
 
-.PHONY: all app test install uninstall clean
+.PHONY: all app cleanup-model test install uninstall clean

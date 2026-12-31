@@ -20,7 +20,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pipeline: Task<Void, Never>?
     private var transcribing = 0
     private var loadProgress: Double?
-    private var lastDictation: String?
+    private var lastDictation: Dictation?
     /// The last text inserted, where, and the input count then
     private var lastInsertion: (text: String, app: pid_t, inputs: Int)?
 
@@ -106,6 +106,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let app = NSWorkspace.shared.frontmostApplication
         if config.smartInsert, let app { CursorContext.prepare(app) }
+        Cleanup(config)?.preload()
         let recorder = Recorder()
         self.recorder = recorder
         isHold = false
@@ -176,7 +177,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await previous?.value
             let samples = await recording.value
             let start = Date()
-            let result: Result<String?, Error>
+            let result: Result<Dictation?, Error>
             do {
                 result = .success(try await dictatedText(samples, transcriber: transcriber, config: config))
             } catch {
@@ -188,23 +189,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func finish(_ result: Result<String?, Error>, startedIn app: pid_t?, seconds: Double, took: TimeInterval)
+    private func finish(_ result: Result<Dictation?, Error>, startedIn app: pid_t?, seconds: Double, took: TimeInterval)
         async
     {
         let timing = String(format: "%.1fs of audio in %.2fs", seconds, took)
         // A new recording may be showing its status
         let canShow = recorder == nil
         switch result {
-        case .success(let text?):
-            Log.write("transcribed \(timing), \(text.count) characters")
-            lastDictation = text
+        case .success(let dictation?):
+            Log.write("transcribed \(timing), \(dictation.text.count) characters")
+            lastDictation = dictation
             if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app {
                 Log.write("not inserted: another app is in front")
                 if canShow { status.show("Recording stopped. Use Copy Last Dictation in the menu", for: 5) }
                 return
             }
             if canShow { status.hide() }
-            await insert(text)
+            await insert(dictation.text)
         case .success(nil):
             Log.write("no speech: \(timing)")
             if canShow { status.show("No speech detected", for: 1) }
@@ -268,6 +269,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         add("Copy Last Dictation", lastDictation == nil ? nil : #selector(copyLast))
+        if let lastDictation, lastDictation.original != lastDictation.text {
+            add("Copy It Without Cleanup", #selector(copyOriginal))
+        }
         menu.addItem(.separator())
         add("Edit Settings…", #selector(editSettings))
         add("Reload Settings", #selector(reloadSettings))
@@ -277,7 +281,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func copyLast() {
-        if let lastDictation { paster.copy(lastDictation) }
+        if let lastDictation { paster.copy(lastDictation.text) }
+    }
+
+    @objc private func copyOriginal() {
+        if let lastDictation { paster.copy(lastDictation.original) }
     }
 
     @objc private func editSettings() {

@@ -77,14 +77,21 @@ actor Transcriber {
     }
 }
 
-/// The recording's final text: transcribed, without fillers, corrected.
-/// nil if it's silent or has no speech.
-func dictatedText(_ samples: [Float], transcriber: Transcriber, config: Config) async throws -> String? {
+struct Dictation: Sendable {
+    let text: String
+    /// Before the cleanup model
+    let original: String
+}
+
+/// What a recording says: transcribed, without fillers, corrected, cleaned
+/// up. nil if it's silent or has no speech.
+func dictatedText(_ samples: [Float], transcriber: Transcriber, config: Config) async throws -> Dictation? {
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
     guard Double(peak) >= pow(10, config.silenceThreshold / 20) else { return nil }
     var text = try await transcriber.transcribe(samples)
     // Fillers are English: "er" and "um" are ordinary words in German
     if config.removeFillers, !config.isMultilingual { text = dropFillers(text) }
     text = applyCorrections(text, rules: config.corrections).trimmingCharacters(in: .whitespacesAndNewlines)
-    return text.isEmpty ? nil : text
+    guard !text.isEmpty else { return nil }
+    return Dictation(text: await Cleanup(config)?.run(text) ?? text, original: text)
 }
