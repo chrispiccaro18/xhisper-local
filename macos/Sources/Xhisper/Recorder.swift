@@ -33,6 +33,11 @@ final class Recorder: @unchecked Sendable {
         }
     }
 
+    /// What has been recorded so far, from a position on
+    func samples(from start: Int) -> [Float] {
+        lock.withLock { Array(samples.dropFirst(start)) }
+    }
+
     func stop() async -> [Float] {
         await withCheckedContinuation { continuation in
             queue.async { [self] in

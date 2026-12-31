@@ -28,6 +28,29 @@ if arguments.count == 3, arguments[1] == "--transcribe" {
     dispatchMain()
 }
 
+// Xhisper --auto-stop FILE prints when a tapped recording of the file would
+// stop by itself
+if arguments.count == 3, arguments[1] == "--auto-stop" {
+    Task {
+        do {
+            let samples = try AudioConverter().resampleAudioFile(URL(fileURLWithPath: arguments[2]))
+            let config = Config.load()
+            let transcriber = Transcriber(multilingual: config.isMultilingual)
+            var watcher = SilenceWatcher(transcriber: transcriber, limit: config.autoStopSeconds)
+            switch await watcher.hasExpired(samples) {
+            case true?: print(String(format: "stops at %.0fs", Double(watcher.position) / Recorder.sampleRate))
+            case false?: print("doesn't stop")
+            case nil: print("speech detection unavailable")
+            }
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+
 MainActor.assumeIsolated {
     let delegate = App()
     NSApplication.shared.delegate = delegate

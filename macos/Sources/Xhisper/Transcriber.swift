@@ -37,6 +37,12 @@ actor Transcriber {
         return try await Self.run(models.asr, samples)
     }
 
+    /// Which of the samples' VAD chunks have speech; nil if that's unknown
+    func speech(in samples: [Float]) async -> [Bool]? {
+        guard let vad = try? await models().vad, let results = try? await vad.process(samples) else { return nil }
+        return results.map { $0.probability >= Self.speechThreshold }
+    }
+
     private func models() async throws -> Models {
         if loading == nil { loading = Task { [version, onProgress] in try await Self.load(version, onProgress) } }
         do {

@@ -16,6 +16,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
     private var recorder: Recorder?
+    private var isHold = false
     private var pipeline: Task<Void, Never>?
     private var transcribing = 0
     private var loadProgress: Double?
@@ -85,6 +86,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .start:
             startRecording()
         case .held:
+            isHold = true
             if config.holdSound { NSSound(named: "Pop")?.play() }
         case .stop:
             finishRecording()
@@ -102,6 +104,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let recorder = Recorder()
         self.recorder = recorder
+        isHold = false
         recorder.start { [weak self] error in
             Log.write("recording failed: \(error)")
             guard let self, self.recorder === recorder else { return }
@@ -109,6 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cancelRecording()
             status.show("Recording failed: \(error.localizedDescription)", for: 4)
         }
+        stopWhenSilent(recorder, startedIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         // Not at once: the press may be the start of a key combination
         status.show("Recording", recording: true, after: 0.25)
         updateIcon()
@@ -116,6 +120,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let recorder, self.recorder === recorder else { return }
             monitor.reset()
             finishRecording()
+        }
+    }
+
+    /// Ends a tapped recording that was probably left on by accident. A hold
+    /// can't be: it ends at the release.
+    private func stopWhenSilent(_ recorder: Recorder, startedIn app: pid_t?) {
+        guard config.autoStopSeconds > 0 else { return }
+        var watcher = SilenceWatcher(transcriber: transcriber, limit: config.autoStopSeconds)
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.recorder === recorder, !isHold else { return }
+                guard let expired = await watcher.hasExpired(recorder.samples(from: watcher.position)) else {
+                    return Log.write("auto-stop unavailable: no speech detection")
+                }
+                guard expired else { continue }
+                guard self.recorder === recorder else { return }
+                Log.write("stopped after \(Int(config.autoStopSeconds))s without speech")
+                monitor.reset()
+                finishRecording(startedIn: app)
+                return
+            }
         }
     }
 
@@ -127,7 +153,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
     }
 
-    private func finishRecording() {
+    /// `startedIn`: insert the text only if that app is still in front. For a
+    /// recording that stopped by itself, when the user may be elsewhere.
+    private func finishRecording(startedIn app: pid_t? = nil) {
         guard let recorder else { return }
         self.recorder = nil
         transcribing += 1
@@ -152,11 +180,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             transcribing -= 1
             updateIcon()
-            finish(result, seconds: Double(samples.count) / Recorder.sampleRate, took: Date().timeIntervalSince(start))
+            finish(result, startedIn: app, seconds: Double(samples.count) / Recorder.sampleRate, took: Date().timeIntervalSince(start))
         }
     }
 
-    private func finish(_ result: Result<String?, Error>, seconds: Double, took: TimeInterval) {
+    private func finish(_ result: Result<String?, Error>, startedIn app: pid_t?, seconds: Double, took: TimeInterval) {
         let timing = String(format: "%.1fs of audio in %.2fs", seconds, took)
         // A new recording may be showing its status
         let canShow = recorder == nil
@@ -164,6 +192,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .success(let text?):
             Log.write("transcribed \(timing), \(text.count) characters")
             lastDictation = text
+            if let app, NSWorkspace.shared.frontmostApplication?.processIdentifier != app {
+                Log.write("not inserted: another app is in front")
+                if canShow { status.show("Recording stopped. Use Copy Last Dictation in the menu", for: 5) }
+                return
+            }
             if canShow { status.hide() }
             paster.paste(text)
         case .success(nil):

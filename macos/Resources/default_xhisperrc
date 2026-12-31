@@ -13,6 +13,12 @@ hold-to-talk : on
 # A short sound when a hold is recognized
 hold-sound   : on
 
+# A recording started with a tap stops by itself after this many seconds
+# without speech, in case it was left on by accident. What you said is still
+# inserted if the same app is in front, else it's under Copy Last Dictation.
+# 0 = never.
+auto-stop-seconds : 60
+
 # Speech model:
 # - nemo-parakeet-tdt-0.6b-v2 : English only (best English accuracy)
 # - nemo-parakeet-tdt-0.6b-v3 : multilingual (25 languages, auto-detects)

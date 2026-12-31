@@ -62,6 +62,24 @@ import Testing
     }
 }
 
+@Suite struct SilenceTimerTests {
+    @Test func countsFromTheLastSpeech() {
+        var timer = SilenceTimer(limit: 3)
+        timer.add([false, false, true, false, false], seconds: 1)
+        #expect(!timer.expired)
+        timer.add([false], seconds: 1)
+        #expect(timer.expired)
+    }
+
+    @Test func zeroNeverExpires() {
+        var timer = SilenceTimer(limit: 0)
+        timer.add([false, false], seconds: 1000)
+        #expect(!timer.expired)
+        #expect(Config().autoStopSeconds == 60)
+        #expect(Config(parsing: "auto-stop-seconds : 0").autoStopSeconds == 0)
+    }
+}
+
 @Suite struct ShortcutTests {
     @Test func tapToggles() {
         var m = ShortcutMachine()

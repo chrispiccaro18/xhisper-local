@@ -9,6 +9,9 @@ public struct Config: Equatable, Sendable {
     public var silenceThreshold = -50.0
     public var holdToTalk = true
     public var holdSound = true
+    /// macOS only: seconds without speech after which a tapped recording
+    /// stops by itself; 0 = never
+    public var autoStopSeconds = 60.0
     /// macOS only: the key that starts and stops a dictation
     public var macShortcut = "right-option"
 
@@ -25,6 +28,7 @@ public struct Config: Equatable, Sendable {
             case "silence-threshold": silenceThreshold = Double(value) ?? silenceThreshold
             case "hold-to-talk": holdToTalk = value != "off"
             case "hold-sound": holdSound = value != "off"
+            case "auto-stop-seconds": autoStopSeconds = Double(value) ?? autoStopSeconds
             case "mac-shortcut": if !value.isEmpty { macShortcut = value.lowercased() }
             default: break
             }

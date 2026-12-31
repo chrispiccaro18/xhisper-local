@@ -28,6 +28,9 @@ any trust list.
 
 - **Hold Right Option** to talk, and let go to insert the text
 - **Tap** it to start a longer dictation, and tap again to stop
+- A tapped recording **stops by itself** after a minute without speech
+  (`auto-stop-seconds`). The text is inserted if you're still in the same app;
+  otherwise it's under Copy Last Dictation
 - **Escape** cancels
 - Option still works in key combinations: pressing another key within half a
   second discards the recording. The microphone indicator may flash briefly.
@@ -40,7 +43,7 @@ The menu has Copy Last Dictation, the settings and the log. The log
 **Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
 format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
 `remove-fillers`, `silence-threshold`, `hold-to-talk` and `hold-sound`, plus
-`mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
+two of its own: `auto-stop-seconds` and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
 or `fn`), and ignores the rest. `transcription-corrections` sources are literal
 text here, not sed patterns.
 
@@ -56,6 +59,7 @@ text here, not sed patterns.
 ```sh
 make test                                             # logic tests
 .build/release/Xhisper --transcribe recording.wav     # model test, no app
+.build/release/Xhisper --auto-stop recording.wav      # when it would stop
 ```
 
 `Sources/XhisperCore` is the logic without AppKit; `Fillers.swift` is a port of
