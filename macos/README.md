@@ -31,6 +31,10 @@ any trust list.
 - A tapped recording **stops by itself** after a minute without speech
   (`auto-stop-seconds`). The text is inserted if you're still in the same app;
   otherwise it's under Copy Last Dictation
+- **Smart insertion** fits the text to what's around the cursor: a space after
+  a word, a lowercase first word mid-sentence, no period before the words that
+  follow (`smart-insert`). It works where the app reports its text; in
+  terminals it only adds a space between back-to-back dictations
 - **Escape** cancels
 - Option still works in key combinations: pressing another key within half a
   second discards the recording. The microphone indicator may flash briefly.
@@ -42,14 +46,14 @@ The menu has Copy Last Dictation, the settings and the log. The log
 
 **Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
 format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
-`remove-fillers`, `silence-threshold`, `hold-to-talk` and `hold-sound`, plus
+`remove-fillers`, `silence-threshold`, `smart-insert`, `hold-to-talk` and `hold-sound`, plus
 two of its own: `auto-stop-seconds` and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
 or `fn`), and ignores the rest. `transcription-corrections` sources are literal
 text here, not sed patterns.
 
 ## Limits
 
-- No AI cleanup, command/email modes, smart insertion, live preview or media
+- No AI cleanup, command/email modes, live preview or media
   muting yet
 - The paste presses the key that is V on a QWERTY layout
 - The shortcut doesn't work while a password field has the focus
@@ -63,4 +67,5 @@ make test                                             # logic tests
 ```
 
 `Sources/XhisperCore` is the logic without AppKit; `Fillers.swift` is a port of
-`drop_fillers` in `xhisper_transcribe.py`, so change both together.
+`drop_fillers` in `xhisper_transcribe.py` and `SmartInsert.swift` one of
+`fit_to_context` in `xhisper_ime.py`, so change both together.

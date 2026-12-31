@@ -33,6 +33,7 @@ final class ShortcutMonitor: @unchecked Sendable {
     private var machine: ShortcutMachine
     private var key: Key
     private var swallowingEscape = false
+    private var inputs = 0
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
 
@@ -43,6 +44,10 @@ final class ShortcutMonitor: @unchecked Sendable {
     }
 
     var isRunning: Bool { lock.withLock { tap != nil } }
+
+    /// How many key presses and clicks there have been, the shortcut's aside:
+    /// if it's unchanged, so is the cursor's place
+    var inputCount: Int { lock.withLock { inputs } }
 
     func configure(key: Key, holdToTalk: Bool) {
         lock.withLock {
@@ -104,6 +109,7 @@ final class ShortcutMonitor: @unchecked Sendable {
                 return false
             }
             if event.getIntegerValueField(.eventSourceUserData) == Self.ownEventTag { return false }
+            if type != .flagsChanged { inputs += 1 }
             let now = ProcessInfo.processInfo.systemUptime
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             switch type {

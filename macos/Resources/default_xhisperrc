@@ -31,5 +31,11 @@ remove-fillers : on
 #   transcription-corrections : clawed code=Claude Code,clawed=Claude
 transcription-corrections : ""
 
+# Fit the text to what's around the cursor: a space after a word, a
+# lowercase first word mid-sentence, no period before the words that follow.
+# Works where the app reports its text. In terminals, only a space between
+# dictations made one right after the other.
+smart-insert : on
+
 # Recordings quieter than this (dBFS) are treated as silence
 silence-threshold : -50

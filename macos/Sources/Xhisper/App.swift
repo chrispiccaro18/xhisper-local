@@ -21,6 +21,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var transcribing = 0
     private var loadProgress: Double?
     private var lastDictation: String?
+    /// The last text inserted, where, and the input count then
+    private var lastInsertion: (text: String, app: pid_t, inputs: Int)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -102,6 +104,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status.show("Allow the microphone in System Settings › Privacy & Security", for: 4)
             return
         }
+        let app = NSWorkspace.shared.frontmostApplication
+        if config.smartInsert, let app { CursorContext.prepare(app) }
         let recorder = Recorder()
         self.recorder = recorder
         isHold = false
@@ -112,7 +116,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cancelRecording()
             status.show("Recording failed: \(error.localizedDescription)", for: 4)
         }
-        stopWhenSilent(recorder, startedIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        stopWhenSilent(recorder, startedIn: app?.processIdentifier)
         // Not at once: the press may be the start of a key combination
         status.show("Recording", recording: true, after: 0.25)
         updateIcon()
@@ -180,11 +184,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             transcribing -= 1
             updateIcon()
-            finish(result, startedIn: app, seconds: Double(samples.count) / Recorder.sampleRate, took: Date().timeIntervalSince(start))
+            await finish(result, startedIn: app, seconds: Double(samples.count) / Recorder.sampleRate, took: Date().timeIntervalSince(start))
         }
     }
 
-    private func finish(_ result: Result<String?, Error>, startedIn app: pid_t?, seconds: Double, took: TimeInterval) {
+    private func finish(_ result: Result<String?, Error>, startedIn app: pid_t?, seconds: Double, took: TimeInterval)
+        async
+    {
         let timing = String(format: "%.1fs of audio in %.2fs", seconds, took)
         // A new recording may be showing its status
         let canShow = recorder == nil
@@ -198,7 +204,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if canShow { status.hide() }
-            paster.paste(text)
+            await insert(text)
         case .success(nil):
             Log.write("no speech: \(timing)")
             if canShow { status.show("No speech detected", for: 1) }
@@ -206,6 +212,30 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Log.write("transcription failed: \(error)")
             if canShow { status.show("Transcription failed (see log)", for: 3) }
         }
+    }
+
+    private func insert(_ text: String) async {
+        let app = NSWorkspace.shared.frontmostApplication
+        var fitted = text
+        if config.smartInsert, let app, let context = await context(in: app) {
+            fitted = fitToContext(text, before: context.before, after: context.after)
+        }
+        paster.paste(fitted)
+        lastInsertion = app.map { (fitted, $0.processIdentifier, monitor.inputCount) }
+    }
+
+    /// What's around the cursor. Where the field doesn't tell, it is still
+    /// known right after a dictation: that dictation.
+    private func context(in app: NSRunningApplication) async -> CursorContext? {
+        let pid = app.processIdentifier
+        var (context, note): (CursorContext?, String) = (nil, "terminal")
+        if !CursorContext.isTerminal(app) { (context, note) = await CursorContext.read(from: pid) }
+        if context == nil, let last = lastInsertion, last.app == pid, last.inputs == monitor.inputCount {
+            context = CursorContext(before: last.text, after: "")
+            note += ", after the last dictation"
+        }
+        Log.write("context in \(app.bundleIdentifier ?? "?"): \(note)")
+        return context
     }
 
     private func updateIcon() {

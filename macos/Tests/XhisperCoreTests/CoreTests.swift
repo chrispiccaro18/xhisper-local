@@ -62,6 +62,26 @@ import Testing
     }
 }
 
+@Suite struct SmartInsertTests {
+    // Text, before, after, and the output of fit_to_context in xhisper_ime.py
+    @Test(arguments: [
+        ["And then we left.", "Hello", "", " and then we left."],
+        ["And then we left.", "Done.", "", " And then we left."],
+        ["I think so.", "Hello ", "", "I think so."],
+        ["The store.", "", "", "The store."],
+        ["The store.", "comma, ", " word", "the store"],
+        ["Alice went home.", "comma, ", "", "Alice went home."],
+        ["NASA launched it!", "Hello", ".", " NASA launched it"],
+        ["wait...", "Done.", " word", " Wait..."],
+        ["Okay", "He said \"", "word", "okay "],
+        ["a", "Line\n", "", "A"],
+        [".", "Hello", "", "."],
+    ])
+    func fits(c: [String]) {
+        #expect(fitToContext(c[0], before: c[1], after: c[2]) == c[3])
+    }
+}
+
 @Suite struct SilenceTimerTests {
     @Test func countsFromTheLastSpeech() {
         var timer = SilenceTimer(limit: 3)

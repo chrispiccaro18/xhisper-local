@@ -7,6 +7,7 @@ public struct Config: Equatable, Sendable {
     public var corrections = ""
     public var removeFillers = true
     public var silenceThreshold = -50.0
+    public var smartInsert = true
     public var holdToTalk = true
     public var holdSound = true
     /// macOS only: seconds without speech after which a tapped recording
@@ -26,6 +27,7 @@ public struct Config: Equatable, Sendable {
             case "transcription-corrections": corrections = value
             case "remove-fillers": removeFillers = value != "off"
             case "silence-threshold": silenceThreshold = Double(value) ?? silenceThreshold
+            case "smart-insert": smartInsert = value != "off"
             case "hold-to-talk": holdToTalk = value != "off"
             case "hold-sound": holdSound = value != "off"
             case "auto-stop-seconds": autoStopSeconds = Double(value) ?? autoStopSeconds
