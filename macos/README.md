@@ -1,0 +1,62 @@
+# xhisper for macOS
+
+A native menu bar app: hold a key, talk, and the text is pasted at your
+cursor. Parakeet runs on the Neural Engine through
+[FluidAudio](https://github.com/FluidInference/FluidAudio); your audio never
+leaves the Mac. Needs Apple Silicon and macOS 14 or later.
+
+## Install
+
+Needs the Xcode Command Line Tools (`xcode-select --install`), not Xcode.
+
+```sh
+cd macos
+make install
+open ~/Applications/xhisper.app
+```
+
+Allow **Microphone** and **Accessibility** when macOS asks (Accessibility
+covers the shortcut and the paste). The first start downloads the speech model
+to `~/Library/Application Support/FluidAudio`.
+
+The first build creates a self-signed certificate in
+`~/Library/Application Support/xhisper/signing`, so that macOS keeps the
+permissions when you rebuild. It is in a keychain of its own and isn't added to
+any trust list.
+
+## Use
+
+- **Hold Right Option** to talk, and let go to insert the text
+- **Tap** it to start a longer dictation, and tap again to stop
+- **Escape** cancels
+- Option still works in key combinations: pressing another key within half a
+  second discards the recording. The microphone indicator may flash briefly.
+
+The menu has Copy Last Dictation, the settings and the log. The log
+(`~/Library/Logs/xhisper.log`) has timings and errors, never what you said.
+
+## Settings
+
+**Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
+format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
+`remove-fillers`, `silence-threshold`, `hold-to-talk` and `hold-sound`, plus
+`mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
+or `fn`), and ignores the rest. `transcription-corrections` sources are literal
+text here, not sed patterns.
+
+## Limits
+
+- No AI cleanup, command/email modes, smart insertion, live preview or media
+  muting yet
+- The paste presses the key that is V on a QWERTY layout
+- The shortcut doesn't work while a password field has the focus
+
+## Development
+
+```sh
+make test                                             # logic tests
+.build/release/Xhisper --transcribe recording.wav     # model test, no app
+```
+
+`Sources/XhisperCore` is the logic without AppKit; `Fillers.swift` is a port of
+`drop_fillers` in `xhisper_transcribe.py`, so change both together.

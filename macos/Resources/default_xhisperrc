@@ -1,0 +1,29 @@
+# xhisper settings for macOS. The format and the shared settings are the same
+# as on Linux (see default_xhisperrc in the repository); settings that only
+# the Linux version has are ignored here. After a change, choose Reload
+# Settings in the menu.
+
+# The key to dictate with: right-option, right-command, right-control,
+# right-shift or fn. Escape cancels a dictation.
+mac-shortcut : right-option
+
+# Holding the key for half a second or more records until you let go; a
+# quicker tap starts a recording that the next tap stops. off = tap only.
+hold-to-talk : on
+# A short sound when a hold is recognized
+hold-sound   : on
+
+# Speech model:
+# - nemo-parakeet-tdt-0.6b-v2 : English only (best English accuracy)
+# - nemo-parakeet-tdt-0.6b-v3 : multilingual (25 languages, auto-detects)
+parakeet-model : nemo-parakeet-tdt-0.6b-v2
+
+# Drop um, uh, er and ah (English model only)
+remove-fillers : on
+
+# Fixes for words the model mishears: comma-separated from=to phrases, e.g.
+#   transcription-corrections : clawed code=Claude Code,clawed=Claude
+transcription-corrections : ""
+
+# Recordings quieter than this (dBFS) are treated as silence
+silence-threshold : -50

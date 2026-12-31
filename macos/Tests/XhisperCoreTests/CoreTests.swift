@@ -1,0 +1,125 @@
+import Testing
+
+@testable import XhisperCore
+
+@Suite struct ConfigTests {
+    @Test func parsesLikeTheShellVersion() {
+        let config = Config(parsing: """
+            # comment : ignored
+            parakeet-model : nemo-parakeet-tdt-0.6b-v3   # multilingual
+            transcription-corrections : "see sharp=C#,a=b # c" # note
+            silence-threshold  : -42
+            hold-to-talk : off
+            mac-shortcut : Right-Command
+            insert-method : ibus
+            """)
+        #expect(config.isMultilingual)
+        #expect(config.corrections == "see sharp=C#,a=b # c")
+        #expect(config.silenceThreshold == -42)
+        #expect(!config.holdToTalk)
+        #expect(config.removeFillers)
+        #expect(config.macShortcut == "right-command")
+    }
+
+    @Test func keepsHashInsideWord() {
+        #expect(Config(parsing: "transcription-corrections : see sharp=C#").corrections == "see sharp=C#")
+        #expect(Config(parsing: "transcription-corrections : \"\"").corrections == "")
+    }
+}
+
+@Suite struct CorrectionTests {
+    @Test func longestFirstWholePhrases() {
+        let rules = "clawed=Claude,clawed code=Claude Code, bad pair"
+        #expect(applyCorrections("Clawed code and clawed, not declawed.", rules: rules)
+            == "Claude Code and Claude, not declawed.")
+    }
+
+    @Test func literalText() {
+        #expect(applyCorrections("I like c++ and a.b", rules: "c++=C++,a.b=$1") == "I like C++ and $1")
+        #expect(applyCorrections("axb", rules: "a.b=no") == "axb")
+    }
+}
+
+@Suite struct FillerTests {
+    // Expected values are the output of drop_fillers in xhisper_transcribe.py
+    @Test(arguments: [
+        ("Um, I think so.", "I think so."),
+        ("I, uh, think so.", "I, think so."),
+        ("Well um.", "Well."),
+        ("The umbrella, error and ER.", "The umbrella, error and ER."),
+        ("uh-huh", "uh-huh"),
+        ("Uh mm mm mm.", ""),
+        ("Mm-mm-mm.", ""),
+        ("Hmm, maybe", "Hmm, maybe"),
+        ("Yes. Uh, then go", "Yes. Then go"),
+        ("", ""),
+        ("He said \"um, hello\" and (uh) left", "He said \"hello\" and () left"),
+        ("Um... so\nuh, next line, um", "So\nnext line"),
+        ("I uh… er, went. Ah! Yes, um?", "I went. Yes?"),
+    ])
+    func dropsFillers(input: String, expected: String) {
+        #expect(dropFillers(input) == expected)
+    }
+}
+
+@Suite struct ShortcutTests {
+    @Test func tapToggles() {
+        var m = ShortcutMachine()
+        #expect(m.shortcutDown(at: 0) == .start)
+        #expect(m.shortcutUp(at: 0.1) == nil)
+        #expect(m.thresholdPassed(at: 0.5) == nil)
+        #expect(m.shortcutDown(at: 3) == nil)
+        #expect(m.shortcutUp(at: 3.1) == .stop)
+        #expect(!m.isActive)
+    }
+
+    @Test func holdStopsAtRelease() {
+        var m = ShortcutMachine()
+        #expect(m.shortcutDown(at: 0) == .start)
+        #expect(m.thresholdPassed(at: 0.5) == .held)
+        #expect(m.otherInput() == nil)
+        #expect(m.shortcutUp(at: 4) == .stop)
+    }
+
+    @Test func staleThresholdTimerIsIgnored() {
+        var m = ShortcutMachine()
+        _ = m.shortcutDown(at: 0)
+        _ = m.otherInput()
+        #expect(m.shortcutUp(at: 0.2) == nil)
+        #expect(m.shortcutDown(at: 0.3) == .start)
+        #expect(m.thresholdPassed(at: 0.5) == nil)
+        #expect(m.thresholdPassed(at: 0.8) == .held)
+    }
+
+    @Test func chordsNeitherStartNorStop() {
+        var m = ShortcutMachine()
+        #expect(m.shortcutDown(at: 0) == .start)
+        #expect(m.otherInput() == .cancel(silent: true))
+        #expect(m.shortcutUp(at: 0.2) == nil)
+
+        _ = m.shortcutDown(at: 1)
+        _ = m.shortcutUp(at: 1.1)
+        #expect(m.otherInput() == nil)  // typing during a toggled dictation
+        _ = m.shortcutDown(at: 2)
+        #expect(m.otherInput() == nil)
+        #expect(m.shortcutUp(at: 2.1) == nil)
+        #expect(m.isActive)
+    }
+
+    @Test func escapeCancels() {
+        var m = ShortcutMachine()
+        #expect(m.escape() == nil)
+        _ = m.shortcutDown(at: 0)
+        _ = m.thresholdPassed(at: 0.5)
+        #expect(m.escape() == .cancel(silent: false))
+        #expect(m.shortcutUp(at: 1) == nil)
+    }
+
+    @Test func holdToTalkOff() {
+        var m = ShortcutMachine(holdToTalk: false)
+        #expect(m.shortcutDown(at: 0) == .start)
+        #expect(m.thresholdPassed(at: 0.5) == nil)
+        #expect(m.shortcutUp(at: 2) == nil)
+        #expect(m.isActive)
+    }
+}

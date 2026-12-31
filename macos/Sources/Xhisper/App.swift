@@ -1,0 +1,253 @@
+import AVFoundation
+import AppKit
+import XhisperCore
+
+@MainActor
+final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    /// Audio kept after the shortcut is released, so the last word isn't cut
+    private static let tail: Duration = .milliseconds(200)
+    private static let maxRecording: TimeInterval = 30 * 60
+
+    private var config = Config.load()
+    private var transcriber: Transcriber!
+    private var monitor: ShortcutMonitor!
+    private let paster = Paster()
+    private let status = StatusWindow()
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+
+    private var recorder: Recorder?
+    private var pipeline: Task<Void, Never>?
+    private var transcribing = 0
+    private var loadProgress: Double?
+    private var lastDictation: String?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+        updateIcon()
+        monitor = ShortcutMonitor(key: shortcutKey(), holdToTalk: config.holdToTalk) { [weak self] in
+            self?.perform($0)
+        }
+        loadTranscriber()
+        AVCaptureDevice.requestAccess(for: .audio) { granted in
+            Log.write("microphone permission: \(granted ? "granted" : "denied")")
+        }
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        checkAccessibility()
+        // The permission can be granted or revoked at any time, without notice
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkAccessibility() }
+        }
+    }
+
+    private func checkAccessibility() {
+        let trusted = AXIsProcessTrusted()
+        if trusted, !monitor.isRunning {
+            if monitor.start() { Log.write("listening for \(config.macShortcut)") }
+        } else if !trusted, monitor.isRunning {
+            monitor.stop()
+            Log.write("accessibility permission revoked")
+            cancelRecording()
+        } else {
+            return
+        }
+        updateIcon()
+    }
+
+    private func shortcutKey() -> ShortcutMonitor.Key {
+        if let key = ShortcutMonitor.Key.all[config.macShortcut] { return key }
+        Log.write("unknown mac-shortcut \"\(config.macShortcut)\": using right-option")
+        config.macShortcut = "right-option"
+        return .fallback
+    }
+
+    private func loadTranscriber() {
+        let transcriber = Transcriber(multilingual: config.isMultilingual) { [weak self] progress in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.loadProgress = progress } }
+        }
+        self.transcriber = transcriber
+        Task {
+            do {
+                try await transcriber.warmUp()
+            } catch {
+                Log.write("loading the model failed: \(error)")
+                status.show("Couldn't load the speech model (see log)", for: 4)
+            }
+        }
+    }
+
+    // MARK: - Dictation
+
+    private func perform(_ action: ShortcutMachine.Action) {
+        switch action {
+        case .start:
+            startRecording()
+        case .held:
+            if config.holdSound { NSSound(named: "Pop")?.play() }
+        case .stop:
+            finishRecording()
+        case .cancel(let silent):
+            cancelRecording()
+            if !silent { status.show("Cancelled", for: 0.8) }
+        }
+    }
+
+    private func startRecording() {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            monitor.reset()
+            status.show("Allow the microphone in System Settings › Privacy & Security", for: 4)
+            return
+        }
+        let recorder = Recorder()
+        self.recorder = recorder
+        recorder.start { [weak self] error in
+            Log.write("recording failed: \(error)")
+            guard let self, self.recorder === recorder else { return }
+            monitor.reset()
+            cancelRecording()
+            status.show("Recording failed: \(error.localizedDescription)", for: 4)
+        }
+        // Not at once: the press may be the start of a key combination
+        status.show("Recording", recording: true, after: 0.25)
+        updateIcon()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.maxRecording) { [weak self, weak recorder] in
+            guard let self, let recorder, self.recorder === recorder else { return }
+            monitor.reset()
+            finishRecording()
+        }
+    }
+
+    private func cancelRecording() {
+        guard let recorder else { return }
+        self.recorder = nil
+        Task { _ = await recorder.stop() }
+        status.hide()
+        updateIcon()
+    }
+
+    private func finishRecording() {
+        guard let recorder else { return }
+        self.recorder = nil
+        transcribing += 1
+        updateIcon()
+        status.show(loadProgress == nil ? "Transcribing…" : "Loading the speech model…", after: 0.3)
+        let (config, transcriber, previous) = (config, transcriber!, pipeline)
+        // Starts now so the tail is measured from the release, even while an
+        // earlier dictation is being transcribed
+        let recording = Task {
+            try? await Task.sleep(for: Self.tail)
+            return await recorder.stop()
+        }
+        pipeline = Task {
+            await previous?.value
+            let samples = await recording.value
+            let start = Date()
+            let result: Result<String?, Error>
+            do {
+                result = .success(try await dictatedText(samples, transcriber: transcriber, config: config))
+            } catch {
+                result = .failure(error)
+            }
+            transcribing -= 1
+            updateIcon()
+            finish(result, seconds: Double(samples.count) / Recorder.sampleRate, took: Date().timeIntervalSince(start))
+        }
+    }
+
+    private func finish(_ result: Result<String?, Error>, seconds: Double, took: TimeInterval) {
+        let timing = String(format: "%.1fs of audio in %.2fs", seconds, took)
+        // A new recording may be showing its status
+        let canShow = recorder == nil
+        switch result {
+        case .success(let text?):
+            Log.write("transcribed \(timing), \(text.count) characters")
+            lastDictation = text
+            if canShow { status.hide() }
+            paster.paste(text)
+        case .success(nil):
+            Log.write("no speech: \(timing)")
+            if canShow { status.show("No speech detected", for: 1) }
+        case .failure(let error):
+            Log.write("transcription failed: \(error)")
+            if canShow { status.show("Transcription failed (see log)", for: 3) }
+        }
+    }
+
+    private func updateIcon() {
+        let name = !monitorIsRunning ? "mic.slash" : recorder != nil ? "mic.fill" : transcribing > 0 ? "waveform" : "mic"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: "xhisper")
+        image?.isTemplate = true
+        statusItem.button?.image = image
+    }
+
+    private var monitorIsRunning: Bool { monitor?.isRunning ?? false }
+
+    // MARK: - Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        func add(_ title: String, _ action: Selector? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        if let loadProgress {
+            add("Loading the speech model… \(Int(loadProgress * 100))%")
+        } else if monitorIsRunning {
+            let key = config.macShortcut.replacingOccurrences(of: "-", with: " ").capitalized
+            add(config.holdToTalk ? "Hold \(key) to talk, or tap it to start and stop" : "Tap \(key) to start and stop")
+        }
+        if !monitorIsRunning { add("Allow Accessibility…", #selector(openAccessibility)) }
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .denied {
+            add("Allow Microphone…", #selector(openMicrophone))
+        }
+        menu.addItem(.separator())
+        add("Copy Last Dictation", lastDictation == nil ? nil : #selector(copyLast))
+        menu.addItem(.separator())
+        add("Edit Settings…", #selector(editSettings))
+        add("Reload Settings", #selector(reloadSettings))
+        add("Show Log", #selector(showLog))
+        menu.addItem(.separator())
+        add("Quit xhisper", #selector(quit))
+    }
+
+    @objc private func copyLast() {
+        if let lastDictation { paster.copy(lastDictation) }
+    }
+
+    @objc private func editSettings() {
+        let url = Config.fileURL
+        if !FileManager.default.fileExists(atPath: url.path), let sample = Bundle.main.url(
+            forResource: "default_xhisperrc", withExtension: nil) {
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: sample, to: url)
+        }
+        openAsText(url)
+    }
+
+    @objc private func reloadSettings() {
+        let old = config
+        config = Config.load()
+        monitor.configure(key: shortcutKey(), holdToTalk: config.holdToTalk)
+        if config.isMultilingual != old.isMultilingual { loadTranscriber() }
+        status.show("Settings reloaded", for: 1)
+    }
+
+    @objc private func showLog() { openAsText(Log.url) }
+    @objc private func openAccessibility() { openPrivacy("Privacy_Accessibility") }
+    @objc private func openMicrophone() { openPrivacy("Privacy_Microphone") }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    private func openAsText(_ url: URL) {
+        NSWorkspace.shared.open(
+            [url], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+            configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    private func openPrivacy(_ pane: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+}

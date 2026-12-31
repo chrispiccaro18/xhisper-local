@@ -8,6 +8,8 @@ xhisper-local is a fork of [xhisper](https://github.com/imaginalnika/xhisper) by
 
 **Key features:** Local transcription via Parakeet or Whisper (no API keys), AI formatting via Ollama, smart command detection, GPU acceleration, works offline.
 
+The macOS version is a separate native Swift app in `macos/` (see `macos/README.md`); everything below is about the Linux version.
+
 ## Build & Install
 
 ```bash
