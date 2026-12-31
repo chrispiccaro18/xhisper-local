@@ -54,6 +54,19 @@ smart-insert : on
 # in macos/: make cleanup-model. Then set it to xhisper-cleanup-1. If it
 # fails, or takes longer than the timeout (seconds), the text is inserted as is.
 cleanup-model        : ""
+
+# Email mode: splits a dictation into paragraphs and puts the greeting and
+# sign-off on their own lines. Needs an Ollama instruct model, such as
+# gemma4:e4b (ollama pull gemma4:e4b, 9.5 GB). post-process-mode:
+# - auto     : in the body of an email in Outlook and Apple Mail
+# - email    : everywhere
+# - standard : never
+# Under 20 words, or if the model changes what you said, the text is inserted
+# as it is.
+post-process-model   : ""
+post-process-mode    : auto
+
+# For cleanup and email mode, in seconds
 post-process-timeout : 10
 
 # Recordings quieter than this (dBFS) are treated as silence

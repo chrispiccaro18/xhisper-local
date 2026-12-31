@@ -52,6 +52,21 @@ if arguments.count == 3, arguments[1] == "--auto-stop" {
     dispatchMain()
 }
 
+// Xhisper --email FILE prints a text file formatted by email mode
+if arguments.count == 3, arguments[1] == "--email" {
+    Task {
+        guard let email = EmailFormat(Config.load()),
+            let text = try? String(contentsOfFile: arguments[2], encoding: .utf8)
+        else {
+            FileHandle.standardError.write(Data("No post-process-model set, or no such file\n".utf8))
+            exit(1)
+        }
+        print(await email.run(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        exit(0)
+    }
+    dispatchMain()
+}
+
 // Xhisper --preview FILE prints what the live preview would show while the
 // file was being recorded
 if arguments.count == 3, arguments[1] == "--preview" {

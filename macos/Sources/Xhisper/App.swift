@@ -112,6 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = NSWorkspace.shared.frontmostApplication
         if config.smartInsert, let app { CursorContext.prepare(app) }
         Cleanup(config)?.preload()
+        if let app, let email = EmailFormat(config), email.applies(to: app) { email.preload() }
         let recorder = Recorder()
         self.recorder = recorder
         isHold = false
@@ -261,8 +262,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if canShow { status.show("Recording stopped. Use Copy Last Dictation in the menu", for: 5) }
                 return
             }
-            if canShow { status.hide() }
-            await insert(dictation.text)
+            let text = await emailFormatted(dictation.text)
+            if text != dictation.text { lastDictation = Dictation(text: text, original: dictation.original) }
+            if recorder == nil { status.hide() }
+            await insert(text)
         case .success(nil):
             Log.write("no speech: \(timing)")
             if canShow { status.show("No speech detected", for: 1) }
@@ -270,6 +273,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Log.write("transcription failed: \(error)")
             if canShow { status.show("Transcription failed (see log)", for: 3) }
         }
+    }
+
+    /// Formatted if it goes into the body of an email
+    private func emailFormatted(_ text: String) async -> String {
+        guard let email = EmailFormat(config), let app = NSWorkspace.shared.frontmostApplication,
+            email.applies(to: app), await !CursorContext.isSingleLine(in: app.processIdentifier)
+        else { return text }
+        if recorder == nil { status.show("Formatting…", after: 0.3) }
+        return await email.run(text)
     }
 
     private func insert(_ text: String) async {
@@ -327,7 +339,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         add("Copy Last Dictation", lastDictation == nil ? nil : #selector(copyLast))
         if let lastDictation, lastDictation.original != lastDictation.text {
-            add("Copy It Without Cleanup", #selector(copyOriginal))
+            add("Copy It as Dictated", #selector(copyOriginal))
         }
         menu.addItem(.separator())
         let soundsItem = NSMenuItem(title: "Sounds", action: nil, keyEquivalent: "")

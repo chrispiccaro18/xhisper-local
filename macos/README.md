@@ -43,7 +43,7 @@ any trust list.
   terminals it only adds a space between back-to-back dictations
 - **Cleanup** (optional) applies spoken corrections ("to Bob, wait, no,
   Alice"), drops repeated words and formats numbers with a small local model.
-  See below. The menu can copy the last dictation without it
+  See below. The menu can copy the last dictation as dictated
 - **Escape** cancels
 - Option still works in key combinations: pressing another key within half a
   second discards the recording. The start sound plays, the output mutes for a
@@ -57,9 +57,10 @@ The menu has Copy Last Dictation, the settings and the log. The log
 **Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
 format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
 `remove-fillers`, `silence-threshold`, `smart-insert`, `cleanup-model`,
-`streaming-preedit`, `media-while-dictating`, `post-process-standard` (only `off` matters), `post-process-timeout`, and `hold-to-talk`, plus
-four of its own: `auto-stop-seconds`, `start-stop-sounds`, `status-position` (`top` or `bottom`)
-and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
+`streaming-preedit`, `media-while-dictating`, `post-process-model`,
+`post-process-mode`, `post-process-standard` (only `off` matters),
+`post-process-timeout` and `hold-to-talk`, plus four of its own:
+`auto-stop-seconds`, `start-stop-sounds`, `status-position` (`top` or `bottom`) and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
 or `fn`), and ignores the rest. `transcription-corrections` sources are literal
 text here, not sed patterns.
 
@@ -80,9 +81,26 @@ at a median 0.04s; Apple's built-in model (AFM 3 Core Advanced) 16 at 0.29s,
 or 18 at 0.62s with structured output, and once wrote the email that a
 dictation mentioned.
 
+## Email mode
+
+In the body of an email in Outlook or Apple Mail, dictations of 20 words or
+more are split into paragraphs, with the greeting and sign-off on their own
+lines. It adds nothing you didn't say: a result with new or missing words is
+dropped for the plain text. Get a model and set it:
+
+```sh
+ollama pull gemma4:e4b    # 9.5 GB
+```
+
+`post-process-model : gemma4:e4b`. `post-process-mode` is `auto`, `email`
+(every app) or `standard` (off).
+
+On 8 test emails gemma4:e4b got all right at a median 0.28s, qwen3.5:4b 4, and
+Apple's built-in model 2: it kept adding sign-offs.
+
 ## Limits
 
-- No command/email modes yet
+- No command mode yet
 - The paste presses the key that is V on a QWERTY layout
 - The shortcut doesn't work while a password field has the focus
 
@@ -93,6 +111,7 @@ make test                                             # logic tests
 .build/release/Xhisper --transcribe recording.wav     # model test, no app
 .build/release/Xhisper --auto-stop recording.wav      # when it would stop
 .build/release/Xhisper --preview recording.wav        # the live preview
+.build/release/Xhisper --email text.txt               # email mode
 ```
 
 `Sources/XhisperCore` is the logic without AppKit; `Fillers.swift` is a port of

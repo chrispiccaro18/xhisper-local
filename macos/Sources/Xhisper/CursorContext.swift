@@ -42,6 +42,22 @@ struct CursorContext: Sendable {
         }
     }
 
+    /// Whether the focused field is a single line, such as a subject or a
+    /// search field
+    static func isSingleLine(in pid: pid_t) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let app = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(app, timeout)
+                var role: String?
+                if let field = attribute(app, kAXFocusedUIElementAttribute), CFGetTypeID(field) == AXUIElementGetTypeID() {
+                    role = attribute(field as! AXUIElement, kAXRoleAttribute) as? String
+                }
+                continuation.resume(returning: role == kAXTextFieldRole || role == kAXComboBoxRole)
+            }
+        }
+    }
+
     private static func readNow(_ pid: pid_t) -> (CursorContext?, String) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)

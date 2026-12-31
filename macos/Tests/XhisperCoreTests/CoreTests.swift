@@ -106,6 +106,28 @@ import Testing
     }
 }
 
+@Suite struct EmailTests {
+    static let dictated = "Hi Jordan, thanks for the draft. I think we we should cut the part about pricing, and "
+        + "the camera is been fixed. Thanks, Chris."
+
+    @Test func acceptsFormatting() {
+        #expect(isFaithfulEmail(
+            "Hi Jordan,\n\nThanks for the draft. I think we should cut the part about pricing, and the camera has been "
+                + "fixed.\n\nThanks,\nChris", to: Self.dictated))
+    }
+
+    @Test func rejectsAdditionsAndLosses() {
+        #expect(!isFaithfulEmail(Self.dictated + "\n\nBest regards,\nApple Inc.", to: Self.dictated))
+        #expect(!isFaithfulEmail("Subject: Draft\n\n" + Self.dictated, to: Self.dictated))
+        #expect(!isFaithfulEmail("Hi Jordan,\n\nThanks for the draft.", to: Self.dictated))
+        #expect(!isFaithfulEmail("", to: Self.dictated))
+    }
+
+    @Test func tidiesParagraphs() {
+        #expect(tidyParagraphs("\nHi,  \n\n\n\nThere\nYou \n") == "Hi,\n\nThere\nYou")
+    }
+}
+
 @Suite struct CleanupTests {
     @Test func acceptsOnlyPlausibleResults() {
         #expect(isPlausibleCleanup("Send it to Alice.", of: "Send it to Bob, wait, no, Alice."))

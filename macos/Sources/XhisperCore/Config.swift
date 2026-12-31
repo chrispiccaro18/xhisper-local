@@ -16,7 +16,11 @@ public struct Config: Equatable, Sendable {
     /// The Ollama model that cleans dictations up; empty = none
     public var cleanupModel = ""
     public var cleanupStandardText = true
-    public var cleanupTimeout = 10.0
+    /// The Ollama instruct model for email mode; empty = none
+    public var postProcessModel = ""
+    /// auto (email mode in mail apps), email (everywhere) or standard (never)
+    public var postProcessMode = "auto"
+    public var postProcessTimeout = 10.0
     public var holdToTalk = true
     /// macOS only: which sounds play when a recording starts and stops, or
     /// "off"
@@ -40,7 +44,9 @@ public struct Config: Equatable, Sendable {
             case "silence-threshold": silenceThreshold = Double(value) ?? silenceThreshold
             case "cleanup-model": cleanupModel = value
             case "post-process-standard": cleanupStandardText = value != "off"
-            case "post-process-timeout": cleanupTimeout = Double(value) ?? cleanupTimeout
+            case "post-process-timeout": postProcessTimeout = Double(value) ?? postProcessTimeout
+            case "post-process-model": postProcessModel = value
+            case "post-process-mode": if !value.isEmpty { postProcessMode = value.lowercased() }
             case "streaming-preedit": livePreview = value != "off"
             // macOS has no supported way to tell what's playing, so to pause
             // could start something: pause mutes too
