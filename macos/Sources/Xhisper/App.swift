@@ -13,6 +13,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var monitor: ShortcutMonitor!
     private let paster = Paster()
     private let status = StatusWindow()
+    private let muter = OutputMuter()
+    private lazy var sounds = Sounds(config.sounds)
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
     private var recorder: Recorder?
@@ -28,6 +30,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        status.atTop = config.statusAtTop
         updateIcon()
         monitor = ShortcutMonitor(key: shortcutKey(), holdToTalk: config.holdToTalk) { [weak self] in
             self?.perform($0)
@@ -81,6 +84,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { muter.restore() }
+
     // MARK: - Dictation
 
     private func perform(_ action: ShortcutMachine.Action) {
@@ -89,16 +94,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startRecording()
         case .held:
             isHold = true
-            if config.holdSound { NSSound(named: "Pop")?.play() }
         case .stop:
             finishRecording()
         case .cancel(let silent):
-            cancelRecording()
+            cancelRecording(silent: silent)
             if !silent { status.show("Cancelled", for: 0.8) }
         }
     }
 
     private func startRecording() {
+        let pressed = ProcessInfo.processInfo.systemUptime
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             monitor.reset()
             status.show("Allow the microphone in System Settings › Privacy & Security", for: 4)
@@ -117,6 +122,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cancelRecording()
             status.show("Recording failed: \(error.localizedDescription)", for: 4)
         }
+        // Muted from the start, or what's playing would be recorded; only the
+        // start sound goes first, while the microphone starts up
+        let playing = config.muteWhileDictating && OutputMuter.outputIsRunning
+        if let sounds {
+            sounds.playStart { [weak self] in
+                if !playing { self?.mute(for: recorder, pressedAt: pressed, leaked: false) }
+            }
+            // The end of the sound is reported ~0.1s late
+            if playing {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Sounds.duration + 0.02) { [weak self] in
+                    self?.mute(for: recorder, pressedAt: pressed, leaked: true)
+                }
+            }
+        } else {
+            mute(for: recorder, pressedAt: pressed, leaked: playing)
+        }
+        if config.livePreview { showPreview(of: recorder) }
         stopWhenSilent(recorder, startedIn: app?.processIdentifier)
         // Not at once: the press may be the start of a key combination
         status.show("Recording", recording: true, after: 0.25)
@@ -125,6 +147,34 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, let recorder, self.recorder === recorder else { return }
             monitor.reset()
             finishRecording()
+        }
+    }
+
+    /// `leaked`: something was playing until now, so what's recorded so far is
+    /// left out
+    private func mute(for recorder: Recorder, pressedAt pressed: TimeInterval, leaked: Bool) {
+        guard config.muteWhileDictating, self.recorder === recorder else { return }
+        muter.mute(for: recorder)
+        let muted = ProcessInfo.processInfo.systemUptime
+        // The output takes a moment to go quiet
+        if leaked { recorder.discardAudio(before: muted + 0.04) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let audio = recorder.audioStart else { return }
+            Log.write(String(format: "after the press: muted at %.0fms, microphone started at %.0fms" + (leaked ? ", audio before the mute left out" : ""),
+                (muted - pressed) * 1000, (audio - pressed) * 1000))
+        }
+    }
+
+    private func showPreview(of recorder: Recorder) {
+        var preview = LivePreview(transcriber: transcriber, config: config)
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: LivePreview.interval)
+                guard let self, self.recorder === recorder else { return }
+                let latest = recorder.latest(LivePreview.window)
+                let text = await preview.update(latest.samples, total: latest.total)
+                if let text, self.recorder === recorder { status.showPreview(text) }
+            }
         }
     }
 
@@ -150,10 +200,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func cancelRecording() {
+    private func cancelRecording(silent: Bool = false) {
         guard let recorder else { return }
         self.recorder = nil
-        Task { _ = await recorder.stop() }
+        Task {
+            _ = await recorder.stop()
+            muter.unmute(for: recorder)
+            if !silent { sounds?.playStop() }
+        }
         status.hide()
         updateIcon()
     }
@@ -171,7 +225,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // earlier dictation is being transcribed
         let recording = Task {
             try? await Task.sleep(for: Self.tail)
-            return await recorder.stop()
+            let samples = await recorder.stop()
+            muter.unmute(for: recorder)
+            sounds?.playStop()
+            return samples
         }
         pipeline = Task {
             await previous?.value
@@ -273,6 +330,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Copy It Without Cleanup", #selector(copyOriginal))
         }
         menu.addItem(.separator())
+        let soundsItem = NSMenuItem(title: "Sounds", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        for name in Sounds.options.map(\.name) + ["off"] {
+            let item = NSMenuItem(title: name.capitalized, action: #selector(chooseSounds), keyEquivalent: "")
+            item.target = self
+            item.representedObject = name
+            item.state = name == config.sounds ? .on : .off
+            submenu.addItem(item)
+        }
+        soundsItem.submenu = submenu
+        menu.addItem(soundsItem)
         add("Edit Settings…", #selector(editSettings))
         add("Reload Settings", #selector(reloadSettings))
         add("Show Log", #selector(showLog))
@@ -288,7 +356,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let lastDictation { paster.copy(lastDictation.original) }
     }
 
+    /// Saves the choice and plays it
+    @objc private func chooseSounds(_ item: NSMenuItem) {
+        guard let name = item.representedObject as? String else { return }
+        createSettings()
+        do {
+            let text = try String(contentsOf: Config.fileURL, encoding: .utf8)
+            // Not atomically: that would replace a symlink to the file
+            try Config.setting("start-stop-sounds", to: name, in: text)
+                .write(to: Config.fileURL, atomically: false, encoding: .utf8)
+        } catch {
+            Log.write("saving the settings failed: \(error)")
+            status.show("Couldn't save the settings (see log)", for: 3)
+        }
+        config.sounds = name
+        sounds = Sounds(name)
+        guard let sounds, recorder == nil else { return }
+        sounds.playStart {}
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { sounds.playStop() }
+    }
+
     @objc private func editSettings() {
+        createSettings()
+        openAsText(Config.fileURL)
+    }
+
+    private func createSettings() {
         let url = Config.fileURL
         if !FileManager.default.fileExists(atPath: url.path), let sample = Bundle.main.url(
             forResource: "default_xhisperrc", withExtension: nil) {
@@ -296,12 +389,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? FileManager.default.copyItem(at: sample, to: url)
         }
-        openAsText(url)
     }
 
     @objc private func reloadSettings() {
         let old = config
         config = Config.load()
+        status.atTop = config.statusAtTop
+        sounds = Sounds(config.sounds)
         monitor.configure(key: shortcutKey(), holdToTalk: config.holdToTalk)
         if config.isMultilingual != old.isMultilingual { loadTranscriber() }
         status.show("Settings reloaded", for: 1)

@@ -1,18 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// The small floating status near the bottom of the screen. It never takes
+/// The small floating status at the top or bottom center of the screen. It never takes
 /// the focus or clicks.
 @MainActor
 final class StatusWindow {
     private struct Content: View {
         let text: String
         let recording: Bool
+        /// Dictated words: a fixed width, so it doesn't jump as they change
+        let preview: Bool
 
         var body: some View {
             HStack(spacing: 8) {
                 if recording { Circle().fill(.red).frame(width: 9, height: 9) }
-                Text(text).font(.system(size: 13, weight: .medium))
+                if preview {
+                    Text(text).font(.system(size: 13)).lineLimit(1).truncationMode(.head)
+                        .frame(width: 540, alignment: .leading)
+                } else {
+                    Text(text).font(.system(size: 13, weight: .medium))
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -23,6 +30,7 @@ final class StatusWindow {
 
     private let panel: NSPanel
     private var generation = 0
+    var atTop = true
 
     init() {
         panel = NSPanel(
@@ -45,20 +53,27 @@ final class StatusWindow {
         }
     }
 
+    func showPreview(_ text: String) {
+        generation += 1
+        present(text, true, nil, preview: true)
+    }
+
     func hide() {
         generation += 1
         panel.orderOut(nil)
     }
 
-    private func present(_ text: String, _ recording: Bool, _ duration: TimeInterval?) {
-        let view = NSHostingView(rootView: Content(text: text, recording: recording))
+    private func present(_ text: String, _ recording: Bool, _ duration: TimeInterval?, preview: Bool = false) {
+        let view = NSHostingView(rootView: Content(text: text, recording: recording, preview: preview))
         let size = view.fittingSize
         panel.contentView = view
         // The screen with the focused window
         if let screen = NSScreen.main {
             let area = screen.visibleFrame
+            // The visible frame is below the menu bar, and so the notch
+            let y = atTop ? area.maxY - size.height - 12 : area.minY + 60
             panel.setFrame(
-                NSRect(x: area.midX - size.width / 2, y: area.minY + 60, width: size.width, height: size.height),
+                NSRect(x: area.midX - size.width / 2, y: y, width: size.width, height: size.height),
                 display: true)
         }
         panel.orderFrontRegardless()

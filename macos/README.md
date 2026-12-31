@@ -28,6 +28,12 @@ any trust list.
 
 - **Hold Right Option** to talk, and let go to insert the text
 - **Tap** it to start a longer dictation, and tap again to stop
+- A **live preview** shows the last words heard while you talk
+  (`streaming-preedit`). It's a rough one; the final text can differ
+- **Sounds** in the menu plays and sets the sounds for start and stop
+- **Muting** (`media-while-dictating : mute`) silences the Mac's sound output
+  while you dictate. Outputs without a mute control, such as many monitors,
+  keep playing. `pause` mutes too: macOS doesn't tell apps what's playing
 - A tapped recording **stops by itself** after a minute without speech
   (`auto-stop-seconds`). The text is inserted if you're still in the same app;
   otherwise it's under Copy Last Dictation
@@ -40,7 +46,8 @@ any trust list.
   See below. The menu can copy the last dictation without it
 - **Escape** cancels
 - Option still works in key combinations: pressing another key within half a
-  second discards the recording. The microphone indicator may flash briefly.
+  second discards the recording. The start sound plays, the output mutes for a
+  moment if muting is on, and the microphone indicator may flash.
 
 The menu has Copy Last Dictation, the settings and the log. The log
 (`~/Library/Logs/xhisper.log`) has timings and errors, never what you said.
@@ -50,8 +57,9 @@ The menu has Copy Last Dictation, the settings and the log. The log
 **Edit Settings…** opens `~/.config/xhisper/xhisperrc`, the same file and
 format as on Linux. The app reads `parakeet-model`, `transcription-corrections`,
 `remove-fillers`, `silence-threshold`, `smart-insert`, `cleanup-model`,
-`post-process-standard` (only `off` matters), `post-process-timeout`, `hold-to-talk` and `hold-sound`, plus
-two of its own: `auto-stop-seconds` and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
+`streaming-preedit`, `media-while-dictating`, `post-process-standard` (only `off` matters), `post-process-timeout`, and `hold-to-talk`, plus
+four of its own: `auto-stop-seconds`, `start-stop-sounds`, `status-position` (`top` or `bottom`)
+and `mac-shortcut` (`right-option`, `right-command`, `right-control`, `right-shift`
 or `fn`), and ignores the rest. `transcription-corrections` sources are literal
 text here, not sed patterns.
 
@@ -74,8 +82,7 @@ dictation mentioned.
 
 ## Limits
 
-- No command/email modes, live preview or media
-  muting yet
+- No command/email modes yet
 - The paste presses the key that is V on a QWERTY layout
 - The shortcut doesn't work while a password field has the focus
 
@@ -85,6 +92,7 @@ dictation mentioned.
 make test                                             # logic tests
 .build/release/Xhisper --transcribe recording.wav     # model test, no app
 .build/release/Xhisper --auto-stop recording.wav      # when it would stop
+.build/release/Xhisper --preview recording.wav        # the live preview
 ```
 
 `Sources/XhisperCore` is the logic without AppKit; `Fillers.swift` is a port of

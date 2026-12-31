@@ -21,6 +21,13 @@ import Testing
         #expect(config.macShortcut == "right-command")
     }
 
+    @Test func changesOneSetting() {
+        let text = "# start-stop-sounds : x\nstart-stop-sounds : on # note\nhold-to-talk : on\n"
+        #expect(Config.setting("start-stop-sounds", to: "low", in: text)
+            == "# start-stop-sounds : x\nstart-stop-sounds : low\nhold-to-talk : on\n")
+        #expect(Config.setting("a", to: "b", in: "c : d") == "c : d\na : b\n")
+    }
+
     @Test func keepsHashInsideWord() {
         #expect(Config(parsing: "transcription-corrections : see sharp=C#").corrections == "see sharp=C#")
         #expect(Config(parsing: "transcription-corrections : \"\"").corrections == "")
@@ -79,6 +86,23 @@ import Testing
     ])
     func fits(c: [String]) {
         #expect(fitToContext(c[0], before: c[1], after: c[2]) == c[3])
+    }
+}
+
+@Suite struct PreviewTests {
+    @Test func showsTheEndFromAWordStart() {
+        #expect(previewText("one two three") == "one two three")
+        #expect(previewText("one two three", limit: 9) == "…two three")
+        #expect(previewText("ne two three", cut: true) == "…two three")
+        #expect(previewText("extraordinary", limit: 5) == "extraordinary")
+        #expect(previewText(" ") == "")
+    }
+
+    @Test func settings() {
+        #expect(Config().livePreview && !Config().muteWhileDictating)
+        #expect(Config(parsing: "media-while-dictating : mute").muteWhileDictating)
+        #expect(!Config(parsing: "streaming-preedit : off").livePreview)
+        #expect(Config().statusAtTop && !Config(parsing: "status-position : bottom").statusAtTop)
     }
 }
 

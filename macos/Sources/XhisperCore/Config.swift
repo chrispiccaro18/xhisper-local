@@ -8,12 +8,19 @@ public struct Config: Equatable, Sendable {
     public var removeFillers = true
     public var silenceThreshold = -50.0
     public var smartInsert = true
+    /// Show the words heard so far while recording
+    public var livePreview = true
+    public var muteWhileDictating = false
+    /// macOS only: the status at the top of the screen, else at the bottom
+    public var statusAtTop = true
     /// The Ollama model that cleans dictations up; empty = none
     public var cleanupModel = ""
     public var cleanupStandardText = true
     public var cleanupTimeout = 10.0
     public var holdToTalk = true
-    public var holdSound = true
+    /// macOS only: which sounds play when a recording starts and stops, or
+    /// "off"
+    public var sounds = "marimba"
     /// macOS only: seconds without speech after which a tapped recording
     /// stops by itself; 0 = never
     public var autoStopSeconds = 60.0
@@ -34,9 +41,14 @@ public struct Config: Equatable, Sendable {
             case "cleanup-model": cleanupModel = value
             case "post-process-standard": cleanupStandardText = value != "off"
             case "post-process-timeout": cleanupTimeout = Double(value) ?? cleanupTimeout
+            case "streaming-preedit": livePreview = value != "off"
+            // macOS has no supported way to tell what's playing, so to pause
+            // could start something: pause mutes too
+            case "media-while-dictating": muteWhileDictating = ["mute", "pause"].contains(value)
+            case "status-position": statusAtTop = value != "bottom"
             case "smart-insert": smartInsert = value != "off"
             case "hold-to-talk": holdToTalk = value != "off"
-            case "hold-sound": holdSound = value != "off"
+            case "start-stop-sounds": if !value.isEmpty { sounds = value.lowercased() }
             case "auto-stop-seconds": autoStopSeconds = Double(value) ?? autoStopSeconds
             case "mac-shortcut": if !value.isEmpty { macShortcut = value.lowercased() }
             default: break
@@ -57,6 +69,17 @@ public struct Config: Equatable, Sendable {
     public static func load() -> Config {
         guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return Config() }
         return Config(parsing: text)
+    }
+
+    /// The settings file's text with one setting changed, or added at the end
+    public static func setting(_ key: String, to value: String, in text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        // The last one counts, as when parsing
+        if let index = lines.lastIndex(where: { parseLine($0)?.0 == key }) {
+            lines[index] = "\(key) : \(value)"
+            return lines.joined(separator: "\n")
+        }
+        return text + (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "\(key) : \(value)\n"
     }
 
     /// "key : value # note" with xhisper.sh's rules: a "#" inside a quoted

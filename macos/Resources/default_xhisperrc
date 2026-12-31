@@ -10,14 +10,26 @@ mac-shortcut : right-option
 # Holding the key for half a second or more records until you let go; a
 # quicker tap starts a recording that the next tap stops. off = tap only.
 hold-to-talk : on
-# A short sound when a hold is recognized
-hold-sound   : on
+# Short sounds when a recording starts and stops: glide, low, bubble, notes,
+# marimba, glass, tick or off. Sounds in the menu plays them.
+start-stop-sounds : marimba
 
 # A recording started with a tap stops by itself after this many seconds
 # without speech, in case it was left on by accident. What you said is still
 # inserted if the same app is in front, else it's under Copy Last Dictation.
 # 0 = never.
 auto-stop-seconds : 60
+
+# Show the words heard so far while you dictate. It's a preview: the final
+# text can differ.
+streaming-preedit : on
+
+# Where the status and the preview show: top or bottom (center)
+status-position : top
+
+# Mute the sound output while you dictate, so music or a video isn't recorded
+# with your voice: mute or off. That includes the other side of a call.
+media-while-dictating : off
 
 # Speech model:
 # - nemo-parakeet-tdt-0.6b-v2 : English only (best English accuracy)

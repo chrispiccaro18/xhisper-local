@@ -18,6 +18,8 @@ final class Recorder: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []  // under lock
     private var converter: AVAudioConverter?  // under lock
+    private var firstAudio: TimeInterval?  // under lock
+    private var cutoff: TimeInterval = 0  // under lock
     private let output = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: Recorder.sampleRate, channels: 1, interleaved: false)!
 
@@ -36,6 +38,25 @@ final class Recorder: @unchecked Sendable {
     /// What has been recorded so far, from a position on
     func samples(from start: Int) -> [Float] {
         lock.withLock { Array(samples.dropFirst(start)) }
+    }
+
+    /// When the first sample was recorded, as system uptime
+    var audioStart: TimeInterval? { lock.withLock { firstAudio } }
+
+    /// Leaves out what is recorded before a time (system uptime). For the
+    /// first moments only: it moves the samples' positions.
+    func discardAudio(before time: TimeInterval) {
+        lock.withLock {
+            cutoff = time
+            if let firstAudio, time > firstAudio {
+                samples.removeFirst(min(samples.count, Int((time - firstAudio) * Self.sampleRate)))
+            }
+        }
+    }
+
+    /// The last `count` samples at most, and how many there are in all
+    func latest(_ count: Int) -> (samples: [Float], total: Int) {
+        lock.withLock { (Array(samples.suffix(count)), samples.count) }
     }
 
     func stop() async -> [Float] {
@@ -86,7 +107,10 @@ final class Recorder: @unchecked Sendable {
 
     private func append(_ buffer: AVAudioPCMBuffer) {
         guard let mono = Self.mixDown(buffer) else { return }
+        let end = ProcessInfo.processInfo.systemUptime
+        let start = end - Double(buffer.frameLength) / buffer.format.sampleRate
         lock.withLock {
+            if firstAudio == nil { firstAudio = start }
             if converter?.inputFormat != mono.format {
                 converter = AVAudioConverter(from: mono.format, to: output)
             }
@@ -103,7 +127,8 @@ final class Recorder: @unchecked Sendable {
                 return supplied ? nil : mono
             }
             guard error == nil, let data = converted.floatChannelData else { return }
-            samples.append(contentsOf: UnsafeBufferPointer(start: data[0], count: Int(converted.frameLength)))
+            let recorded = UnsafeBufferPointer(start: data[0], count: Int(converted.frameLength))
+            samples.append(contentsOf: recorded.dropFirst(max(0, Int((cutoff - start) * Self.sampleRate))))
         }
     }
 

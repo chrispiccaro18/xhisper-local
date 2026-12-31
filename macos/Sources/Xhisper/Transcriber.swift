@@ -18,6 +18,8 @@ actor Transcriber {
     private let version: AsrModelVersion
     private let onProgress: @Sendable (Double?) -> Void
     private var loading: Task<Models, Error>?
+    private var previewing: Task<String?, Never>?
+    private var transcriptions = 0
 
     /// `onProgress` gets the fraction loaded, nil when done or failed.
     init(multilingual: Bool, onProgress: @escaping @Sendable (Double?) -> Void = { _ in }) {
@@ -30,11 +32,24 @@ actor Transcriber {
     /// Empty if there was no speech
     func transcribe(_ samples: [Float]) async throws -> String {
         let models = try await models()
+        transcriptions += 1
+        defer { transcriptions -= 1 }
+        _ = await previewing?.value
         if let vad = models.vad, let results = try? await vad.process(samples),
             !results.contains(where: { $0.probability >= Self.speechThreshold }) {
             return ""
         }
         return try await Self.run(models.asr, samples)
+    }
+
+    /// A preview of a recording. nil if it failed, or gave way to a
+    /// transcription: one at a time uses the model.
+    func preview(_ samples: [Float]) async -> String? {
+        guard let models = try? await models(), transcriptions == 0, previewing == nil else { return nil }
+        let task = Task { try? await Self.run(models.asr, samples) }
+        previewing = task
+        defer { previewing = nil }
+        return await task.value
     }
 
     /// Which of the samples' VAD chunks have speech; nil if that's unknown
@@ -77,6 +92,14 @@ actor Transcriber {
     }
 }
 
+/// A transcription without fillers, corrected
+func tidy(_ transcription: String, config: Config) -> String {
+    var text = transcription
+    // Fillers are English: "er" and "um" are ordinary words in German
+    if config.removeFillers, !config.isMultilingual { text = dropFillers(text) }
+    return applyCorrections(text, rules: config.corrections).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 struct Dictation: Sendable {
     let text: String
     /// Before the cleanup model
@@ -88,10 +111,7 @@ struct Dictation: Sendable {
 func dictatedText(_ samples: [Float], transcriber: Transcriber, config: Config) async throws -> Dictation? {
     let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
     guard Double(peak) >= pow(10, config.silenceThreshold / 20) else { return nil }
-    var text = try await transcriber.transcribe(samples)
-    // Fillers are English: "er" and "um" are ordinary words in German
-    if config.removeFillers, !config.isMultilingual { text = dropFillers(text) }
-    text = applyCorrections(text, rules: config.corrections).trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = tidy(try await transcriber.transcribe(samples), config: config)
     guard !text.isEmpty else { return nil }
     return Dictation(text: await Cleanup(config)?.run(text) ?? text, original: text)
 }
