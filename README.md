@@ -8,6 +8,8 @@ Dictation at cursor for Linux. Now with **local transcription** (Parakeet/Whispe
 
 **Original project by [imaginalnika](https://github.com/imaginalnika/xhisper)** - This fork adds local Whisper transcription and AI formatting.
 
+**On a Mac?** There is a native menu bar app in [`macos/`](macos/README.md).
+
 ## Features
 
 - 🎤 **Parakeet-first local transcription** — NVIDIA TDT 0.6B via onnx-asr: ~2x more accurate than whisper-base in English, punctuation & capitalization built in, fast on CPU (whisper remains a config-switch away)

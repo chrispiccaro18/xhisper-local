@@ -1,0 +1,73 @@
+# xhisper settings for macOS. The format and the shared settings are the same
+# as on Linux (see default_xhisperrc in the repository); settings that only
+# the Linux version has are ignored here. After a change, choose Reload
+# Settings in the menu.
+
+# The key to dictate with: right-option, right-command, right-control,
+# right-shift or fn. Escape cancels a dictation.
+mac-shortcut : right-option
+
+# Holding the key for half a second or more records until you let go; a
+# quicker tap starts a recording that the next tap stops. off = tap only.
+hold-to-talk : on
+# Short sounds when a recording starts and stops: glide, low, bubble, notes,
+# marimba, glass, tick or off. Sounds in the menu plays them.
+start-stop-sounds : marimba
+
+# A recording started with a tap stops by itself after this many seconds
+# without speech, in case it was left on by accident. What you said is still
+# inserted if the same app is in front, else it's under Copy Last Dictation.
+# 0 = never.
+auto-stop-seconds : 60
+
+# Show the words heard so far while you dictate. It's a preview: the final
+# text can differ.
+streaming-preedit : on
+
+# Where the status and the preview show: top or bottom (center)
+status-position : top
+
+# Mute the sound output while you dictate, so music or a video isn't recorded
+# with your voice: mute or off. That includes the other side of a call.
+media-while-dictating : off
+
+# Speech model:
+# - nemo-parakeet-tdt-0.6b-v2 : English only (best English accuracy)
+# - nemo-parakeet-tdt-0.6b-v3 : multilingual (25 languages, auto-detects)
+parakeet-model : nemo-parakeet-tdt-0.6b-v2
+
+# Drop um, uh, er and ah (English model only)
+remove-fillers : on
+
+# Fixes for words the model mishears: comma-separated from=to phrases, e.g.
+#   transcription-corrections : clawed code=Claude Code,clawed=Claude
+transcription-corrections : ""
+
+# Fit the text to what's around the cursor: a space after a word, a
+# lowercase first word mid-sentence, no period before the words that follow.
+# Works where the app reports its text. In terminals, only a space between
+# dictations made one right after the other.
+smart-insert : on
+
+# Clean dictations up with a small local model: spoken corrections ("to Bob,
+# wait, no, Alice"), repeated words, numbers. Needs Ollama running, and once
+# in macos/: make cleanup-model. Then set it to xhisper-cleanup-1. If it
+# fails, or takes longer than the timeout (seconds), the text is inserted as is.
+cleanup-model        : ""
+
+# Email mode: splits a dictation into paragraphs and puts the greeting and
+# sign-off on their own lines. Needs an Ollama instruct model, such as
+# gemma4:e4b (ollama pull gemma4:e4b, 9.5 GB). post-process-mode:
+# - auto     : in the body of an email in Outlook and Apple Mail
+# - email    : everywhere
+# - standard : never
+# Under 20 words, or if the model changes what you said, the text is inserted
+# as it is.
+post-process-model   : ""
+post-process-mode    : auto
+
+# For cleanup and email mode, in seconds
+post-process-timeout : 10
+
+# Recordings quieter than this (dBFS) are treated as silence
+silence-threshold : -50

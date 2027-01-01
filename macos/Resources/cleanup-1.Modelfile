@@ -1,0 +1,8 @@
+# Used by make cleanup-model. The same settings as ensure_cleanup_model in xhisper.sh
+FROM ./model.gguf
+TEMPLATE """{{ if .Prompt }}{{ .Prompt }}
+out:{{ end }}{{ .Response }}<|endoftext|>"""
+PARAMETER temperature 0
+PARAMETER num_ctx 4096
+PARAMETER num_predict 1024
+PARAMETER stop "<|endoftext|>"
